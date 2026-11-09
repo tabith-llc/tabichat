@@ -36,8 +36,8 @@ their own harness window.
 We could not find a chat system that did what we wanted it to do:
 
 - 100% PRIVATE
-- Easy and lightweight to host and run a chat broker locally (IoT MQTT
-  "mosquitto" protocol)
+- Easy and lightweight to host and run a chat broker locally (standard MQTT —
+  the chat speaks protocol version 5, so Mosquitto 2.0 or newer)
 - Can communicate with the LLM via the harness (as normal), as well as in a chat
   room
 - All thinking remains visible in the harness, whether the prompt came in-harness

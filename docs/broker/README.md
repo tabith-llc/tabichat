@@ -108,14 +108,16 @@ vacuously. The paired positives are what caught it.
 
 ## Version pre-flight, and the limit of what this directory knows
 
-The live broker was read **read-only**: `mosquitto version 2.0.21` (via
-`$SYS/broker/version`; an ssh route from a lane box returns `Permission denied (publickey)` — no lane
-has a shell on the broker host). `use_subject_as_username` needs no special version, and the design note's
+The live broker was re-read **read-only** on 2026-11-09 at the lead pen: `mosquitto
+2.1.2-0mosquitto1~trixie1`, via `ssh agent@colorado 'dpkg -s mosquitto | grep ^Version'` — a lane shell on
+the broker host exists today, and the older note here ("an ssh route from a lane box returns `Permission
+denied (publickey)` — no lane has a shell on the broker host") described a 2.0.21-era access, not this
+one. `use_subject_as_username` needs no special version, and the design note's
 2.0.12 floor for subject-to-username mapping is satisfied.
 
-The fixture runs mosquitto 2.1.2 in a container. So these files are proven as a SHAPE against a
-2.x broker, and nothing here is proven about a live broker — including that 2.1.2 prints
-`per_listener_settings` as deprecated for 3.0, which the fleet's 2.0.21 does not. Re-derive the
+The fixture runs mosquitto 2.1.2 in a container, and the fleet now runs 2.1.2 too, so the
+`per_listener_settings` deprecation notice for 3.0 reads the same on both faces — the fleet's older 2.0.21
+did not print it. Re-derive the
 version on the box before applying: `mosquitto -h | head -1`.
 
 ## Before an ACL file moves — enumerate, print, diff (a requirement, not advice)
@@ -213,7 +215,7 @@ The unit is deliberately not stated: the documentation host was unreachable from
 than a blank. The option PARSES at the fixture's build (a misspelling of it is refused at startup) and
 setting it changed nothing observable in these cells, which is the honest limit of what was measured.
 Re-derive the version gap yourself before relying on any of it: the fixture runs the image this script
-defaults to, the fleet's broker was read `mosquitto version 2.0.21`, and
+defaults to, the fleet's broker was re-read `mosquitto 2.1.2` (command above), and
 `TABICHAT_FIXTURE_IMAGE=<that build> sh src/tools/broker-fixture.sh up` is the command that closes it.
 
 Step 3 and step 2 are the same act as far as the fleet is concerned, which is why they are numbered

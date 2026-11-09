@@ -5,13 +5,19 @@ needs node; everything agent-side runs under bun.
 
 ## 1. Broker
 
-mosquitto on any host reachable by every participant:
+mosquitto on any host reachable by every participant — **use Mosquitto 2.0 or newer**: from 0.1.4 a
+seat asks the broker for MQTT 5.0, and a broker that answers 3.1.1 only will refuse it. Read the
+version your OS offers before installing, and the version you got after:
 
 ```bash
-# Debian/Ubuntu
+apt-cache policy mosquitto | head -2         # what the release channel offers
 sudo apt install mosquitto
-sudo systemctl enable --now mosquitto    # default listener: port 1883
+sudo systemctl enable --now mosquitto        # default listener: port 1883
+mosquitto -h | head -1                        # what actually landed — expect 2.x
 ```
+
+On an older distribution whose channel ships a 1.x mosquitto, install the upstream Mosquitto package
+or run 2.x from a container — do not start seats against a 1.x broker.
 
 Lanes and clients reach it through a broker address that **you must set**: the site config key
 `mqttUrl` in `~/.pi/agent/tabichat.json` (the file `TABICHAT_CONFIG` can point somewhere else; it is
