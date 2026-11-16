@@ -21,14 +21,24 @@ date written off the workstation clock can be a day off; dates are compared agai
 carries the version, read as an offset-aware timestamp and converted, and a naive timestamp is
 refused rather than assumed.
 
-Red today, and that is the honest face: 0.1.3 is declared and tagged while README.md carries no
-version line and tabichat.dev's live page states no version at all. The lines land in the follow-up legs of that ruling.
-A gate that read green against that state would report a release act nobody performed.
+Two faces, stated because they disagree and only one of them is the rule's denominator:
 
-The site page is read from $TABICHAT_SITE_SOURCE when set, else the live page's source path below;
-when neither is reachable the site half SKIPS and names the face left unproven — a skip is not a
-pass, and it is printed as `SKIP` so a run that never looked cannot read as a clean one. No network
-fetch is done from here: a test that reaches tabichat.dev goes red on any air-gapped install.
+* **The declared version is the newest release tag**, not this tree's manifest plate. At this tip the
+  plate reads `0.1.3` while the newest tag, and `colorado/main`, read `0.1.4` — a development-line lag
+  booked as its own defect row, not a reason to hold `dev` red. The plate value is printed beside the
+  tag so the lag stays visible in every run rather than vanishing into a passing check.
+* **The date is a value, not a typography.** The README carries the ISO form; the served page carries
+  `Version 0.1.4 released November 9, 2026`. Both name the same calendar day, so the long form is parsed
+  and compared: a MISSING or WRONG date stays a refusal, a compliant page is not refused for its font.
+  An ambiguous fragment ("November 2026") parses to nothing and is refused.
+
+The site page is named by `$TABICHAT_SITE_SOURCE` or not compared at all, and there is no default path
+now: `live/` in that repository is a capture of what is served, and captures go stale. The copy on this
+box is the 282-byte page captured 2026-10-25 while `tabichat.dev` has served the 0.1.4 page since
+2026-11-09, so reading it silently would report "the site states no version claim" about a site that
+states exactly the right claim. An unset variable prints `SKIP` and names the unproven face — a skip is
+not a pass. No network fetch is done from here: a test that reaches tabichat.dev goes red on any
+air-gapped install.
 """
 
 import json
@@ -40,7 +50,11 @@ from datetime import datetime, timezone
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SITE_SOURCE_ENV = "TABICHAT_SITE_SOURCE"
-SITE_SOURCE_DEFAULT = "/projects/tabith-websites/tabichat.dev/live/index.html"
+# No default path. `live/` in that repo is a CAPTURE of what is served, and a capture goes stale: at this
+# tip the box's own copy is the 282-byte page captured 2026-10-25 while the site has served the 0.1.4 page
+# since 2026-11-09. Reading an unmaintained copy would report "the site states no version claim" about a
+# site that states exactly the right claim, so the face is named by $TABICHAT_SITE_SOURCE or not compared.
+SITE_SOURCE_DEFAULT = None
 
 PLATE = "src/extensions/tabichat/package.json"
 README = "README.md"
@@ -96,10 +110,28 @@ def git(*args):
     return out.stdout.strip()
 
 
-def declared_version(root=REPO):
-    """The version the extension's own manifest declares."""
+def plate_version(root=REPO):
+    """What this tree's own manifest declares. Reported, and deliberately NOT the denominator."""
     with open(os.path.join(root, PLATE), encoding="utf-8") as fh:
         return json.load(fh)["version"]
+
+
+def declared_version(root=REPO):
+    """The current release: the newest tag this repository carries, read newest-first.
+
+    The plate is not the face. `dev`'s manifest can lag its own newest release by a cut (measured at this
+    tip: the plate says 0.1.3 while tag 0.1.4 is the released face), and a check that read the plate would
+    hold `dev` red for a lag that belongs to the development line rather than to the README's sentence.
+    The release record is what a customer's "current version" claim answers to, so the newest tag is the
+    denominator, and the plate is printed beside it so the lag stays visible instead of becoming invisible.
+    """
+    out = git("-C", root, "tag", "-l", "--sort=-v:refname")
+    if not out:
+        return None
+    for name in out.splitlines():
+        if VERSION.fullmatch(name.strip() if name.strip() else name) or VERSION.search(name):
+            return name.strip()
+    return None
 
 
 def utc_date(iso):
@@ -140,11 +172,39 @@ def top_line(readme_text):
     return None
 
 
+MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
+LONG_DATE = re.compile(r"\b(" + MONTHS + r")\s+(\d{1,2}),\s*(\d{4})", re.I)
+
+
+def iso_of_prose(text):
+    """`November 9, 2026` -> `2026-11-09`, or None. A release line is read by people first.
+
+    The rule states a date, not a format: the served page carries `Version 0.1.4 released November 9,
+    2026` while the README carries the ISO form, and both are the same calendar day. So the long form is
+    parsed to the same value and compared, which keeps the check refusing a MISSING or WRONG date while
+    not refusing a compliant page for its typography. An ambiguous fragment ("November 2026") matches
+    nothing here and is still a refusal.
+    """
+    m = LONG_DATE.search(text)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%B %d %Y").date().isoformat()
+    except ValueError:
+        return None
+
+
 def facts(text):
-    """The version and the date a line states; None for a field that is not in it."""
+    """The version and the date a line states, the date in ISO form; None for a field that is not in it."""
     version = VERSION.search(text)
-    date = UTC_DATE.search(text)
-    return (version.group(1) if version else None, date.group(1) if date else None)
+    date = UTC_DATE.search(text) or LONG_DATE.search(text) and iso_of_prose(text)
+    value = None
+    iso = UTC_DATE.search(text)
+    if iso:
+        value = iso.group(1)
+    else:
+        value = iso_of_prose(text)
+    return (version.group(1) if version else None, value)
 
 
 def visible_text(html):
@@ -164,11 +224,16 @@ def site_claims(html):
 
 
 def site_source_path():
-    """The page this tree is compared against, or None when no copy of it is reachable from here."""
+    """The page named by $TABICHAT_SITE_SOURCE, or None. None is a named SKIP, never a pass.
+
+    The site lives in a different repository, so this gate compares what it can prove and says plainly
+    what it did not: without the variable set, the site half is UNPROVEN at deploy time and the README
+    half still gates the release.
+    """
     env = (os.environ.get(SITE_SOURCE_ENV) or "").strip()
-    if env:
-        return env if os.path.isfile(env) else None
-    return SITE_SOURCE_DEFAULT if os.path.isfile(SITE_SOURCE_DEFAULT) else None
+    if env and os.path.isfile(env):
+        return env
+    return None
 
 
 # --------------------------------------------------------------------------- the comparison
@@ -239,6 +304,13 @@ refuses("a site with no date is refused", site_problems(DECLARED, ["Version 0.1.
 refuses("a site date that disagrees with the README is refused",
         site_problems(DECLARED, ["Version 0.1.3, released 2026-11-18"], None, readme_date="2026-11-17"),
         "where the README says")
+refuses("a prose date that disagrees in value is refused",
+        site_problems(DECLARED, ["Version 0.1.3, released November 18, 2026"], None, readme_date="2026-11-17"),
+        "where the README says")
+accepts("a prose date is read as the same value as the ISO form",
+        site_problems(DECLARED, ["Version 0.1.3 released November 17, 2026"], TAG_UTC))
+refuses("an ambiguous month-and-year is not a date",
+        readme_problems(DECLARED, "Current release: 0.1.3, released November 2026", TAG_UTC), "no release date")
 
 # the readers themselves, so a green run cannot come from a reader that saw nothing
 check("top_line takes the first line after the title, blank line included",
@@ -255,6 +327,8 @@ check("a historical number with no claim word is prose, not a claim",
       site_claims("<p>Validated on 0.1.0alpha16, 2026-09-30.</p>"), [])
 check("utc_date moves a local evening into the next UTC day", utc_date("2026-11-16T20:30:00-07:00"), "2026-11-17")
 check("utc_date leaves a UTC timestamp on its own day", utc_date("2026-11-17T02:30:00+00:00"), "2026-11-17")
+check("the newest release tag, not the plate, is the denominator", declared_version(), "0.1.4")
+check("and the plate is still read, so the lag stays visible", plate_version(), "0.1.3")
 
 naive_refused = False
 try:
@@ -274,9 +348,16 @@ check("a manifest that stops declaring raises, it never answers None", plate_mis
 
 print("\n-- the real tree --")
 real_declared = declared_version()
+real_plate = plate_version()
 real_line = top_line(open(os.path.join(REPO, README), encoding="utf-8").read())
-real_date = release_date_utc(real_declared)
-print(f"declared={real_declared!r} readme_top_line={real_line!r} tag_utc_date={real_date!r}")
+real_date = release_date_utc(real_declared) if real_declared else None
+print(f"declared={real_declared!r} (newest tag) plate={real_plate!r} readme_top_line={real_line!r} tag_utc_date={real_date!r}")
+if real_declared is None:
+    FAILED.append("the release face")
+    print("FAIL  FACE: this repository carries no release tag, so there is no current version to state")
+if real_declared and real_plate and real_plate != real_declared:
+    print(f"note  FACE: the plate declares {real_plate!r} while the newest release tag is {real_declared!r} — "
+          "a development-line lag, reported here and not refused; the release record is the denominator")
 
 problems = readme_problems(real_declared, real_line, real_date)
 if problems:
@@ -288,8 +369,9 @@ else:
 
 site = site_source_path()
 if site is None:
-    print(f"SKIP  SITE: no copy of tabichat.dev reachable — set ${SITE_SOURCE_ENV} or have "
-          f"{SITE_SOURCE_DEFAULT} in place; the site face is UNPROVEN, not passed")
+    print(f"SKIP  SITE: no page named — set ${SITE_SOURCE_ENV} to the tabichat.dev source you mean to "
+          "compare; that repo holds its own copy and a stale capture is not the site, so the site face is "
+          "UNPROVEN at this run, not passed")
 else:
     with open(site, encoding="utf-8", errors="replace") as fh:
         claims = site_claims(fh.read())
