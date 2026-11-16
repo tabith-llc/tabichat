@@ -97,7 +97,10 @@ GATE_MEMBERS=$(members_of "$REPO/$DEP_REL" PYGATES | sort -u)
 DECLARED=$(members_of "$REPO/$DEP_REL" PYGATES_NO_PAHO | sort -u)
 
 say "THE ARRAYS ARE THERE, AND THE OLD SINGLE-NAME EXEMPTION IS GONE"
-check "PYGATES holds seven members across both assignment shapes" "$(printf '%s\n' "$GATE_MEMBERS" | grep -c .)" "7"
+# Re-derived at the face that registered test_release_line.py (ruling O1199): eight names across the three
+# assignment shapes, not seven. The cell counts membership, so any registration moves it, and the number is
+# printed by the same predicate that lists members — not carried forward from a prior leg's prose.
+check "PYGATES holds eight members across all three assignment shapes" "$(printf '%s\n' "$GATE_MEMBERS" | grep -c .)" "8"
 check "and PYGATES_NO_PAHO is declared as its own array (1 line)" \
       "$(grep -cE '^[[:space:]]*PYGATES_NO_PAHO=\(' "$REPO/$DEP_REL")" "1"
 check "the declared exemption holds two names" "$(printf '%s\n' "$DECLARED" | grep -c .)" "2"

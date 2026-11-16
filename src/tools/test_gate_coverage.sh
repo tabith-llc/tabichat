@@ -61,11 +61,10 @@ lacks()    { case "$1" in *"$2"*) bad "$3" "output CONTAINS '$2'";; *) ok "$3";;
 # The ruled exclusions, as a list with a reason per entry. Adding a name here is a decision a reviewer reads,
 # so each entry states the mechanism, not a preference. Space-separated on purpose: the shell-gate loop runs
 # this file under dash, which has no arrays.
-EXCLUDED="test_secret_guard.sh test_release_line.py"
+EXCLUDED="test_secret_guard.sh"
 exclusion_reason() {
   case "$1" in
     test_secret_guard.sh) printf '%s\n' 'it COUNTS the gate arrays while test_gate_words.sh rewrites those arrays in the scratch clone it deploys — the ruling recorded at src/tools/deploy-tabichat.sh in the SHGATES block; registering the counter would make a deploy assert one number about a tree it changed on purpose' ;;
-    test_release_line.py) printf '%s\n' 'the release version line it guards does not exist on this tree yet, so the gate is red by design under ruling O1199, and the PYGATES block in deploy-tabichat.sh states its own registration rule as "green standing alone before they were named here". A red member would redden every deploy and the two meta-gates that run the deploy against a scratch clone (test_paho_skip.sh CELL 1, test_gate_words.sh CASE 8) for a defect that is a missing line, not a broken check. It joins PYGATES — and leaves this list, which the census refuses in the same breath as membership — in the changeset that writes the line, before the tag' ;;
     *) printf '%s\n' '(no reason recorded — an exclusion without one is the widening this file refuses)' ;;
   esac
 }
