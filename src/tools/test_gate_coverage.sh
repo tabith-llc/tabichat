@@ -61,10 +61,11 @@ lacks()    { case "$1" in *"$2"*) bad "$3" "output CONTAINS '$2'";; *) ok "$3";;
 # The ruled exclusions, as a list with a reason per entry. Adding a name here is a decision a reviewer reads,
 # so each entry states the mechanism, not a preference. Space-separated on purpose: the shell-gate loop runs
 # this file under dash, which has no arrays.
-EXCLUDED="test_secret_guard.sh"
+EXCLUDED="test_secret_guard.sh test_release_line.py"
 exclusion_reason() {
   case "$1" in
     test_secret_guard.sh) printf '%s\n' 'it COUNTS the gate arrays while test_gate_words.sh rewrites those arrays in the scratch clone it deploys — the ruling recorded at src/tools/deploy-tabichat.sh in the SHGATES block; registering the counter would make a deploy assert one number about a tree it changed on purpose' ;;
+    test_release_line.py) printf '%s\n' 'the release version line it guards does not exist on this tree yet, so the gate is red by design under ruling O1199, and the PYGATES block in deploy-tabichat.sh states its own registration rule as "green standing alone before they were named here". A red member would redden every deploy and the two meta-gates that run the deploy against a scratch clone (test_paho_skip.sh CELL 1, test_gate_words.sh CASE 8) for a defect that is a missing line, not a broken check. It joins PYGATES — and leaves this list, which the census refuses in the same breath as membership — in the changeset that writes the line: legs 1445/1446, before the tag' ;;
     *) printf '%s\n' '(no reason recorded — an exclusion without one is the widening this file refuses)' ;;
   esac
 }
@@ -124,9 +125,25 @@ for e in $EXCLUDED; do
     bad "exclusion $e is stale" "it is now a member of a gate array — remove it from EXCLUDED or the list is a lie"
   fi
 done
-reason=$(exclusion_reason "$EXCLUDED" | tr -d '\n')
-case "$reason" in *'(no reason recorded'*) bad "every exclusion carries a reason" "an entry with no reason is a widening" ;; *) ok "  the exclusion carries its reason, and the reason is printed: $(printf '%s' "$reason" | cut -c1-60)…" ;; esac
-printf 'note  exclusion %s — %s\n' "$EXCLUDED" "$reason" >&2
+# One reason per entry, not one lookup over the joined list. With two entries the old shape handed the whole
+# space-separated string to the case lookup, found no arm for it, and reported every exclusion as carrying
+# no reason — two truthful entries read as one widening, and the refusal fired on the list's LENGTH rather
+# than on any entry that lacked a reason.
+for e in $EXCLUDED; do
+  reason=$(exclusion_reason "$e")
+  printf 'note  exclusion %s — %s\n' "$e" "$reason" >&2
+  case "$reason" in
+    *'(no reason recorded'*) bad "exclusion $e carries a reason" "an entry with no reason is the widening this file refuses" ;;
+    *) ok "  $e carries its reason, and the reason is printed: $(printf '%s' "$reason" | cut -c1-60)…" ;;
+  esac
+done
+# PAIRED NEGATIVE for the cell above: a per-entry loop that always found an arm would read green on an
+# exclusion nobody justified, so the lookup is proven able to report the missing-reason sentinel.
+sentinel=$(exclusion_reason "test_no_such_exclusion_cell.sh")
+case "$sentinel" in
+  *'(no reason recorded'*) ok "  PAIRED — an entry with no reason arm reports the refusal, so the loop above can fire" ;;
+  *) bad "the missing-reason sentinel never fires" "a reason lookup that cannot miss is decoration: got $sentinel" ;;
+esac
 
 say "THE REGISTRATIONS 955 AND 958 LANDED ARE PRESENT BY NAME"
 for g in test_deploy_pi_nm.sh test_gate_coverage.sh test_paho_skip.sh; do
