@@ -22,7 +22,7 @@ carries the version, read as an offset-aware timestamp and converted, and a naiv
 refused rather than assumed.
 
 Red today, and that is the honest face: 0.1.3 is declared and tagged while README.md carries no
-version line and tabichat.dev's live page states no version at all. The lines land in legs 1445/1446.
+version line and tabichat.dev's live page states no version at all. The lines land in the follow-up legs of that ruling.
 A gate that read green against that state would report a release act nobody performed.
 
 The site page is read from $TABICHAT_SITE_SOURCE when set, else the live page's source path below;
