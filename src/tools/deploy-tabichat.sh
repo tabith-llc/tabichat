@@ -277,6 +277,11 @@ if [ "$gates" = 1 ]; then
   # client a human reads their missed messages with. All five were green standing alone before they were
   # named here, which is the only reason naming them is safe.
   PYGATES+=(test_tlsenv.py test_addressing.py test_paste.py test_presence.py test_tabichat_cli.py)
+  # the release version-line gate joins the same stage, appended at the END so the two lines above keep the
+  # exact text test_gate_words.sh CASE 8 anchors them by. It was written unregistered (excluded, with its reason
+  # in test_gate_coverage.sh) while the version line it guards did not exist; the line landed in this changeset, so
+  # the gate is green standing alone and naming it here is safe by the rule two blocks above.
+  PYGATES+=(test_release_line.py)
   # THE PAHO-DEPENDENT SET, declared (F4). The exemption below used to name ONE file, and
   # `test_tabichat_cli.py` joined PYGATES in this same release by the `+=` line above — so on a host whose
   # python3 has no paho the deploy died on the second name with an import traceback and no skip line, an

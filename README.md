@@ -1,5 +1,7 @@
 # tabichat™
 
+**Current release: 0.1.4, released 2026-11-09**
+
 <img src="docs/images/tabichat-logo.png" alt="tabichat logo" width="280">
 
 **[tabichat.dev](https://tabichat.dev/)**

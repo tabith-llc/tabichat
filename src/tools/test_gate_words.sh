@@ -476,10 +476,17 @@ s = s[:i] + '  SHGATES=(check_release_record.sh)   # trimmed by test_gate_words.
 if gate != "SHIPPED":
     a = '  PYGATES=(test_broker.py test_wrap_rows.py)'
     b = '  PYGATES+=(test_tlsenv.py test_addressing.py test_paste.py test_presence.py test_tabichat_cli.py)'
-    if a not in s or b not in s:
+    # The third registration shape. CASE 8 trims the stage down to ONE planted gate so the record it asserts
+    # belongs to that gate; when a leg registers a member on its own line, an untrimmed third line runs
+    # beside the plant and the two "the deploy completes (rc=0)" faces go red on the extra gate's verdict —
+    # measured here at 19 FAILED of 90 against the 17 base shape, the two added names being exactly those
+    # faces. A registration therefore has to be named here or the case stops testing what it claims.
+    c = '  PYGATES+=(test_release_line.py)'
+    if a not in s or b not in s or c not in s:
         raise SystemExit("PYGATES assignment anchors moved — update CASE 8 rather than let it test nothing")
     s = s.replace(a, '  PYGATES=(%s)   # trimmed by test_gate_words.sh CASE 8' % gate, 1)
     s = s.replace(b, '  PYGATES+=()\n', 1)
+    s = s.replace(c, '  PYGATES+=()   # trimmed by test_gate_words.sh CASE 8\n', 1)
 open(p, 'w').write(s)
 PY
 }

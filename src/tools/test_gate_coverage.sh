@@ -124,9 +124,25 @@ for e in $EXCLUDED; do
     bad "exclusion $e is stale" "it is now a member of a gate array — remove it from EXCLUDED or the list is a lie"
   fi
 done
-reason=$(exclusion_reason "$EXCLUDED" | tr -d '\n')
-case "$reason" in *'(no reason recorded'*) bad "every exclusion carries a reason" "an entry with no reason is a widening" ;; *) ok "  the exclusion carries its reason, and the reason is printed: $(printf '%s' "$reason" | cut -c1-60)…" ;; esac
-printf 'note  exclusion %s — %s\n' "$EXCLUDED" "$reason" >&2
+# One reason per entry, not one lookup over the joined list. With two entries the old shape handed the whole
+# space-separated string to the case lookup, found no arm for it, and reported every exclusion as carrying
+# no reason — two truthful entries read as one widening, and the refusal fired on the list's LENGTH rather
+# than on any entry that lacked a reason.
+for e in $EXCLUDED; do
+  reason=$(exclusion_reason "$e")
+  printf 'note  exclusion %s — %s\n' "$e" "$reason" >&2
+  case "$reason" in
+    *'(no reason recorded'*) bad "exclusion $e carries a reason" "an entry with no reason is the widening this file refuses" ;;
+    *) ok "  $e carries its reason, and the reason is printed: $(printf '%s' "$reason" | cut -c1-60)…" ;;
+  esac
+done
+# PAIRED NEGATIVE for the cell above: a per-entry loop that always found an arm would read green on an
+# exclusion nobody justified, so the lookup is proven able to report the missing-reason sentinel.
+sentinel=$(exclusion_reason "test_no_such_exclusion_cell.sh")
+case "$sentinel" in
+  *'(no reason recorded'*) ok "  PAIRED — an entry with no reason arm reports the refusal, so the loop above can fire" ;;
+  *) bad "the missing-reason sentinel never fires" "a reason lookup that cannot miss is decoration: got $sentinel" ;;
+esac
 
 say "THE REGISTRATIONS 955 AND 958 LANDED ARE PRESENT BY NAME"
 for g in test_deploy_pi_nm.sh test_gate_coverage.sh test_paho_skip.sh; do
