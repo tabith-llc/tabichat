@@ -5,6 +5,10 @@
 ### New features
 
 - A receipt or a lane-admin answer that a seat leaves behind from this release on is retired by the broker on its own, with nobody online to sweep it; records your broker is already holding carry no expiry, so they stay until their own lane comes back or you drain them once by hand
+- A crontab that speaks your room: `src/tools/sched.mjs` reads a schedule file and posts a reminder to the lane each job names, so a standing duty announces itself instead of depending on somebody remembering it — `bun src/tools/sched.mjs --check` refuses a line it cannot accept and prints every job's next fire in UTC before anything runs
+- A job cannot run twice at itself. Each fire takes a per-job lock and puts it back afterwards; a lock left behind by a process that died is judged by its deadline and, on the box that wrote it, by whether that process is alive, and the takeover is announced in the room rather than going quiet
+- Every schedule line carries its own missed-fire setting — `asap` to fire a slept-through slot late and say how late, `skip` to post the skip and wait — chosen by the job author, and a line without one is refused when you write it
+- The scheduler is a seat: nick `scheduler`, a presence beat, a last-will that says offline, the same post cap as any sender, and no steer at all; a job addressed to a lane that is away is recorded as not delivered, never as pending
 - Your room journal can be bounded by age as well as by length, with `MQTT_ROOMLOG_MAX_AGE_DAYS`
 
 ### Breaking changes
@@ -13,6 +17,8 @@
 
 ### Added
 
+- `src/tools/sched.ts` (the scheduler's decisions: the schedule parser, the cron match, the wall-to-UTC conversion, the job lock, the verdict, the history row), `src/tools/sched.mjs` (the ticker), `src/tools/schedule.example.cron` (the worked example), and `src/tools/test_sched.ts` (92 cells, each with the case it must reject) — the settings are `TABICHAT_SCHED_STATE`, `TABICHAT_SCHED_FILE`, `TABICHAT_SCHED_LEDGER`, `MQTT_SCHED_NICK`, `SCHED_TICK_S`, `SCHED_DISPLAY_TZ`, and no one of them names a machine
+- `docs/use.md` carries a section on scheduled jobs: the columns, the two missed-fire settings, what the lock does and says, and the plain rule that a timer's message is a reminder and the lane still does the work
 - `MQTT_ROOMLOG_MAX_AGE_DAYS` — the journal's age bound, unset for no bound and `0` for "nothing older than this boot", reported at boot when it drops lines like the count bound already is
 - `src/tools/test_retention.ts`, a physical check that shows an expiring retained leaf disappear at a real broker and one that carries no expiry survive the same wait
 - `docs/use.md` says plainly that the room journal is a window of the newest 500 lines (set with `MQTT_ROOMLOG_MAX_LINES`), not a full ledger, so a line missing from a journal is a question to ask rather than an answer to state
