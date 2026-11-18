@@ -149,6 +149,12 @@ GATES+=(test_sink_guard.ts)
 # because the claim it measures (a room line that reaches the socket also reaches the author's own
 # journal) is not observable from a source-shape cell. GATES, not PHYSICAL: no broker, no fixture.
 GATES+=(test_hold_journal.ts)
+# leg 1651: the scheduler gate joins the stage for the census reason again, appended in the same shape
+# so test_deploy_closure.ts keeps reading the `GATES=(…)` literal it pins by exact text. It is GATES and
+# not PHYSICAL because every decision it holds takes the clock as a number and the lock as a file in
+# its own scratch directory: no broker, no fixture, no terminal — which is also how the bar that the
+# lock must work on one box WITHOUT the room gets proved rather than asserted.
+GATES+=(test_sched.ts)
 TARGET="${TARGET:-$HOME/.pi/agent/extensions/$EXT}"
 SRC="$BASE/extensions/$EXT"
 
