@@ -206,6 +206,12 @@ const runTick = async () => {
       S.releaseLock(lockDir, e.id, self);
     }
     if (!isFire) {
+      // An offline addressee gets no room line: there is nobody there to read it, and a held message
+      // that arrives an hour later reads as a fresh duty. The journal row and the console carry it.
+      if (v.event === S.SCHED_EVENT.offline) {
+        console.log(`sched: ${v.event} — job ${e.id}: ${v.reason}`);
+        continue;
+      }
       // An event line is announced at most once per slot it belongs to, so a long run says it is
       // busy once rather than once a minute.
       const key = `${v.event}|${job.dueMs}`;

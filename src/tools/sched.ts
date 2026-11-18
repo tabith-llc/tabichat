@@ -7,7 +7,7 @@
  * the authoring-time wall→UTC conversion, the job lock, the verdict, and the ledger row.
  *
  *   daemon  src/tools/sched.mjs      truth table  src/tools/test_sched.ts
- *   rulings O1342–O1349 (B1–B6)      design note  wave67-specs-20261118/flash3-1651-scheduler-design.md
+ *   rulings B1–B6 of the scheduler answer set (ids O1342–O1349)
  *
  * Everything here that decides anything is a function of its arguments, in the `adminVerdict`
  * tradition (extensions/tabichat/laneadmin.ts): the clock arrives as a number, so no cell needs a
@@ -15,8 +15,8 @@
  * both by path the caller derives, and both guarded — a lock it cannot read is judged by its
  * timestamp, never trusted as free.
  *
- * WHY THE LOCK EXISTS AT ALL (B1, the owner's words): "A lock should be built so that no cron related
- * job can be double-run." Overlap is therefore PREVENTED, not decided per tick: a second fire cannot
+ * WHY THE LOCK EXISTS AT ALL (ruling B1): no cron-related job may be double-run. Overlap is therefore
+ * PREVENTED, not decided per tick: a second fire cannot
  * start while the first holds the lock, so the verdict function has no skip-or-stack option to offer.
  * The cost of a lock is a holder that dies and leaves it behind, which stops a job silently — so the
  * lock is judged on age and on the life of its holder, and a takeover is a visible named event.
@@ -40,14 +40,14 @@ import { ALL_LANES, addressTokens, recipientField } from "../extensions/tabichat
 
 /** The two missed-fire settings an author may choose. Neither is a default: absence is refused. */
 export const MISSED_VALUES = ["asap", "skip"];
-/** The two job kinds. `intake` parses and holds; its watcher is a later leg (design note §8). */
+/** The two job kinds. `intake` parses and holds: its watcher is a later leg. */
 export const JOB_TYPES = ["cron", "intake"];
 
 /** How long a fire may hold its lock before another tick may judge it stale. Per entry via `stale=`. */
 export const LOCK_STALE_DEFAULT_S = 3600;
 /** A slot this far past due is not "due now", it was MISSED, and the entry's `missed` field decides. */
 export const DUE_GRACE_MS_DEFAULT = 90_000;
-/** The nick this scheduler speaks as (B3 — the owner's word, and it is on-room like any seat). */
+/** The nick this scheduler speaks as (B3: a seat on the room, present and acked like any other). */
 export const SCHEDULER_NICK = "scheduler";
 /** The option keys a schedule line may carry. An unknown key is a refusal, never prompt text. */
 export const ENTRY_OPTIONS = ["id", "tz", "stale"];
