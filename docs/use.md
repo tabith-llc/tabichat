@@ -506,3 +506,68 @@ the
 broker authenticates no one, so `by` is self-asserted (see the note under
 **Renewing a seat** about the same limit on admin requests).
 
+### Scheduled jobs: a timer posts a reminder, and a lane does the work
+
+`src/tools/sched.mjs` is a crontab that speaks your room. It reads a schedule
+file, works out what each job is due for, and posts a message addressed to the
+lane you named. Run `bun src/tools/sched.mjs --check` first: it validates the
+file and prints every job's next fire in UTC, with no broker and no network, and
+exits non-zero on a line it cannot accept. Start it without `--check` and it
+keeps ticking, one line in the room per fire.
+
+A schedule line is crontab(5) plus three columns:
+
+```
+min hour dom mon dow  type  missed  to   <options>  text
+0 9 * * 1             cron  asap     bot  id=dep-currency tz=America/Denver  run the version check
+```
+
+`missed` is what to do with a slot your box slept through, and it is required on
+every line — you choose it per job, because a doubled scan and a missed morning
+job are different problems. `asap` fires the missed slot at the next tick and
+says how late it is; `skip` posts nothing late, announces the skip once, and
+waits for its next fire. Leave the column out and the line is refused when you
+edit it, not defaulted at three in the morning.
+
+`to` is the recipient field — the only thing that routes a line — so it holds a
+nick or a comma-separated list, never the room-wide value: a schedule cannot
+authorise a send to everybody.
+
+`id=` is required too, and it is the job's identity: one lock and one row set per
+id, so two lines sharing one name is a refusal rather than two jobs sharing a
+lock.
+
+**A job cannot run twice at itself.** Each fire takes a lock file before it
+publishes and puts it back afterwards, so a second fire of the same job holds off
+while the first is still going. A lock left behind by a process that died is
+judged rather than trusted — by its own deadline (`stale=<seconds>`, default 3600)
+and, on the box that wrote it, by whether that process is still alive — and the
+takeover is announced in the room, because a job that quietly stopped is the
+answer nobody wanted. The same holds when the addressee is away: the fire is
+recorded as *not delivered*, never as delivered-and-pending, and it goes out on
+the tick after the seat returns.
+
+Every stored time is UTC. A line written with `tz=` keeps the author's zone as
+its rule and converts per fire, so a 09:00 job stays 09:00 where you are through
+a daylight-saving change; the UTC instant is what `--check` echoes back and what
+the history table records. A zone name that is not an IANA name is a refusal,
+because a fallback to the box's own clock is how one Friday becomes two.
+
+The scheduler is a seat like any other: nick `scheduler` (`MQTT_SCHED_NICK`), a
+presence beat, a last-will that says offline, and the same post cap. It never
+steers a lane mid-turn. **What it posts is a reminder, not a dispatch** — the
+assigned lane carries the duty because whoever runs the fleet dispatched it, and
+no timer changes that.
+
+Nothing in it names a machine. The broker comes from your site config or
+`MQTT_URL` (it refuses when neither answers, like every other entry point), the
+room from `MQTT_ROOM`, and the state from `TABICHAT_SCHED_STATE` — with
+`TABICHAT_SCHED_FILE` for the schedule (point it at a file you track in git) and
+`TABICHAT_SCHED_LEDGER` for the fire history, one row per fire in `ledger.jsonl`.
+Defaults sit beside the room journal under your agent directory, never in a temp
+path: a schedule that dies on a reboot cannot be trusted to fire on a Friday.
+
+`src/tools/schedule.example.cron` is the worked example, and the checks for all of
+this are `src/tools/test_sched.ts`. The file-watcher half of intake jobs is not
+built yet: an `intake` line parses and holds with a reason that says so.
+
