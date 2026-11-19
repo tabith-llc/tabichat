@@ -132,20 +132,24 @@ nherm()  { printf '%s\n' "$1" | grep -c 'probe hermetic:' || true; }
 say "CELL 1 — THE SHIPPED MECHANISM IS PRESENT, BY FRAGMENT AND COUNT (a moved guard fails here, not later)"
 pin 1 'load_check_tree exists as a function the deploy calls'                 'load_check_tree() {'
 pin 1 'the probe scans for package specifiers'                                'probe_bare_specifiers() {'
-pin 1 'the pi-ai stub is written into the probe'                              "cat > \"\$loadcheck_probe/pi-ai.ts\" <<'STUB_AI'"
-pin 1 'the pi-coding-agent stub is written into the probe'                    "cat > \"\$loadcheck_probe/pi-ca.ts\" <<'STUB_CA'"
-pin 1 'the mqtt stub is written into the probe'                               "cat > \"\$loadcheck_probe/mqtt.ts\" <<'STUB_MQ'"
+# The probe's own directory is named $probe_root since leg 1677 gave an arm the choice of a mirrored
+# layout (`probe/<ext>/…` beside `probe/<sibling>/…`); both shipped arms still resolve $probe_root to
+# $loadcheck_probe, so these three pins ask the same question of the same three stubs.
+pin 1 'the pi-ai stub is written into the probe'                              "cat > \"\$probe_root/pi-ai.ts\" <<'STUB_AI'"
+pin 1 'the pi-coding-agent stub is written into the probe'                    "cat > \"\$probe_root/pi-ca.ts\" <<'STUB_CA'"
+pin 1 'the mqtt stub is written into the probe'                               "cat > \"\$probe_root/mqtt.ts\" <<'STUB_MQ'"
 pin 3 'all three package specifiers are rewritten by the same anchored, quote-paired expression' 's#(from|import)([[:space:]]*)(\(?)'
-pin 1 'the rewrite is written out beside every member'                        '> "$loadcheck_probe/$m.rewritten"'
-pin 1 'the rewritten member replaces the copy, so the probe imports what it rewrote' 'mv -f "$loadcheck_probe/$m.rewritten" "$loadcheck_probe/$m"'
-pin 2 'the rewrite walks FILES — one loop copies the set, one rewrites it — not the LOADCHECK entries alone' 'for m in "${FILES[@]}"; do'
-pin 1 'the scan is CALLED before anything is imported'                        'bare=$(probe_bare_specifiers "$loadcheck_probe" || true)'
+pin 1 'the rewrite is written out beside every member'                        '> "$p.rewritten"'
+pin 1 'the rewritten member replaces the copy, so the probe imports what it rewrote' 'mv -f "$p.rewritten" "$p"'
+pin 2 'one loop copies the set and one builds the rewrite set from FILES — neither walks LOADCHECK alone' 'for m in "${FILES[@]}"; do'
+pin 1 'and the rewrite itself walks that built set, so a member can never be copied un-rewritten' 'for p in "${PROBE_MEMBERS[@]}"; do'
+pin 1 'the scan is CALLED before anything is imported'                        'scan=$(probe_bare_specifiers "$d" || true)'
 pin 1 'the scan prints the green line this file requires'                     'probe hermetic:'
 pin 1 'the scan has its own refusal, in words'                                'the load-check probe is not hermetic'
 pin 1 'what the scan accepts: relative or node: and nothing else'             './*|../*|node:*'
 pin 1 'an empty FILES array is a refusal'                                     '[ "${#FILES[@]}" -gt 0 ] || die'
 pin 1 'an empty LOADCHECK array is a refusal'                                 '[ "${#LOADCHECK[@]}" -gt 0 ] || die'
-pin 1 'the import target is the rewritten member, not a side file'            'TABICHAT_LOAD_TARGET="$loadcheck_probe/$m"'
+pin 1 'the import target is the rewritten member, not a side file'            'TABICHAT_LOAD_TARGET="$probe_root/$m"'
 pin 1 'the staged tree is load-checked'                                       'load_check_tree "$stage"'
 pin 1 'the published destination is load-checked too'                         'load_check_tree "$TARGET"'
 pin 1 'a staged refusal says it came before anything was published'           'the staged tree, checked before anything was published'
@@ -248,7 +252,7 @@ lacks "$OUT" "load ok" "no green line is printed about a graph this box answered
 lacks "$OUT" "deployed set complete" "and the completion line is never reached"
 # The pair: the same tree and the same plant with the scan's one call substituted away. Whether bun then
 # answers is a fact about this host, so BOTH outcomes are read out loud rather than asserted.
-must_build "$SCR/loose-noscan" && revert "$SCR/loose-noscan" 'bare=$(probe_bare_specifiers "$loadcheck_probe" || true)' '  bare=""' "the scan's call"
+must_build "$SCR/loose-noscan" && revert "$SCR/loose-noscan" 'scan=$(probe_bare_specifiers "$d" || true)' '    scan=""' "the scan's call"
 plant "$SCR/loose-noscan" roommsg.ts "import * as __PAC from \"$HOST_SPEC\";"
 plant "$SCR/loose-noscan" roommsg.ts 'export const __loose_use = __PAC;'
 fresh_target "$SCR/loose-noscan/tgt"; fire "$SCR/loose-noscan" "$HOME" "$SCR/loose-noscan/tgt"
@@ -273,7 +277,7 @@ say "CELL 5 — PAIRED NEGATIVE, ONE LINE: with the pi-ai stub not written, the 
 # The stubs are what replaced the guessed resolution context, so the pair that shows they are doing the work
 # is to leave the rewrite pointing at pi-ai.ts and stop the file being written. Anchored on the heredoc
 # opener and substituted with `:`, which consumes the heredoc body and writes nothing — one line again.
-must_build "$SCR/nostub" && revert "$SCR/nostub" "cat > \"\$loadcheck_probe/pi-ai.ts\" <<'STUB_AI'" ": > /dev/null <<'STUB_AI'" "the pi-ai stub write"
+must_build "$SCR/nostub" && revert "$SCR/nostub" "cat > \"\$probe_root/pi-ai.ts\" <<'STUB_AI'" ": > /dev/null <<'STUB_AI'" "the pi-ai stub write"
 fresh_target "$SCR/nostub/tgt"; fire "$SCR/nostub" "$HOME" "$SCR/nostub/tgt"
 check "stub not written: the deploy refuses (rc=1)" "$RC" "1"
 contains "$OUT" "pi-ai.ts" "and it names the module it could not find"
