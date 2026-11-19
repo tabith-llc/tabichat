@@ -144,7 +144,7 @@ case "$EXT" in
     # neighbour is not installed.
     LOADCHECK=(dispatch.ts)
     LOADCHECK_SUBDIR="$EXT"
-    LOADCHECK_SIBLINGS=(tabichat/mention.ts)
+    LOADCHECK_SIBLINGS=(tabichat/mention.ts tabichat/roommsg.ts)
     LOADCHECK_EXPORT=dispatchVerdict
     BUILD_ENTRY=dispatch.mjs
     GATES=(test_dispatch.ts)

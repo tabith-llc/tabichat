@@ -15,6 +15,7 @@
 | `src/extensions/tabichat/` | the pi extension (recipient-field addressing, replies, steer, ctx advisory) |
 | `src/extensions/fs-gate/` | sibling extension: directory-access gate |
 | `src/extensions/tabichat-lead-model/` | sibling extension: virtual-model routing (per-role model, per-role `<ROLE>_THINKING` level) |
+| `src/extensions/tabichat-dispatch/` | add-on module (not loaded by pi): the `dispatch` scheduler — decision module, ticker, worked example, its own manifest |
 | `src/src/` | the human room client (`tabichat_cli.py`, with scrollback) + one-shot publisher + `addressing.py` (the client's share of the addressing rule, testable without a broker) |
 | `src/tools/` | deploy script, pub/sub/tap helpers, every gate test |
 | `docs/` | the topic pages the README loads on demand: `how-it-works.md`, `use.md`, `wire-format.md`, `repository-map.md`, `contributing.md`, plus the pre-existing `tls-operations.md` and `broker/` |

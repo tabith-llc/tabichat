@@ -35,7 +35,7 @@
  * and that this file is actually registered in the deploy gate list. They keep the shape. They are not
  * the proof — the physical "a line reached a lane and its ack says so" check is a later leg.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as S from "../extensions/tabichat-dispatch/dispatch.ts";
@@ -328,6 +328,13 @@ check("CELL (e) the shipped dispatch surface names no fleet host, no fleet path,
   shippedHits, []);
 check("CELL (e) …and it scanned the whole set, so an empty answer is coverage and not silence",
   SHIPPED.map((f) => readFileSync(join(MOD, f), "utf8").length > 400), [true, true, true]);
+// The add-on ships as a DIRECTORY, so the bar is over the directory — every file in it, including the ones
+// a ship-set list could forget — and the file count is printed beside the zero so the answer is coverage.
+const moduleFiles = readdirSync(MOD).filter((f) => existsSync(join(MOD, f)) && statSync(join(MOD, f)).isFile()).sort();
+check("CELL (e) the whole module DIRECTORY names no fleet host, fleet path or guest name",
+  moduleFiles.flatMap((f) => grepHits(readFileSync(join(MOD, f), "utf8")).map((b) => `${f}: ${b}`)), []);
+check("CELL (e) …and that scan walked every file it found, not a hand-carried three",
+  [moduleFiles.length >= SHIPPED.length + 1, moduleFiles.includes("package.json")], [true, true]);
 check("CELL (e) POSITIVE CONTROL — the same predicate sees a token when a file does name a site",
   grepHits(`state lives in /home/agent/${BANNED[0]} on ${BANNED[5]}`).length, 2);
 
