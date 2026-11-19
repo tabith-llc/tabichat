@@ -37,6 +37,7 @@
  */
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { ALL_LANES, addressTokens, recipientField } from "../tabichat/mention.ts";
+import { msgTopic } from "../tabichat/roommsg.ts";
 
 /** The two missed-fire settings an author may choose. Neither is a default: absence is refused. */
 export const MISSED_VALUES = ["asap", "skip"];
@@ -599,6 +600,69 @@ export const firedMessage = (e: SchedEntry, v: Verdict): string => {
 /** The line a takeover puts on the room, so a job stopped by a dead holder says so out loud. */
 export const takeoverMessage = (e: SchedEntry, a: { kind: "took-over"; why: string }): string =>
   `${DISPATCH_EVENT.takeover} — job ${e.id}: ${a.why}; this fire takes the lock`;
+
+// ─── the write, and what the broker said back ─────────────────────────────────────────────────
+/**
+ * The QoS every post this module makes a ledger or a human relies on is published at.
+ *
+ * QoS 0 is a handoff, not a delivery: `publishAsync` resolves when the bytes reach the socket, so a
+ * broker-side refusal or drop is unobservable and the tool calls the fire done. A journal that claims a
+ * verdict has to be answered by the broker, which for a 3.1.1 session is a PUBACK. (Leg 1679 measured the
+ * consequence at the shipped face: four fires journalled `fired`, zero lines in the room, no error
+ * anywhere — the ACL refused the topic and QoS 0 never asked.)
+ */
+export const PUBLISH_QOS = 1;
+/**
+ * How long a QoS-1 publish waits for its PUBACK before the fire is journalled `failed`. A denied write on
+ * this protocol version answers with NOTHING, so the wait has to be bounded by a clock rather than by the
+ * broker's courtesy; a hung await would stop the ticker and a tick that stopped quietly is the failure
+ * this module exists to make visible.
+ */
+export const PUBACK_WAIT_MS_DEFAULT = 10_000;
+
+/** The two outcomes a publish can reach. Neither is a seat's ack — that row is the `acked` one. */
+export const DELIVERY = { sent: "sent", failed: "failed" };
+
+/**
+ * Which topic a post leaves on, decided the way the shipped seat decides it (R-3034: the module obeys the
+ * per-sender contract it used to ignore). `senderTopic` arrives as a boolean so the cell needs no env and
+ * no broker; the caller reads it from `senderTopicEnabled(process.env)`, the same predicate index.ts uses.
+ *
+ * The `why` is not decoration: it is the sentence the module prints at start so an operator can see, BEFORE
+ * the first fire, which topic it is writing and what a refusal on that topic would mean.
+ */
+export const writeTarget = (o: { room: string; nick: string; senderTopic: boolean }): { topic: string; why: string } => {
+  const flat = `chat/${o.room}`;
+  if (!o.senderTopic)
+    return {
+      topic: flat,
+      why: `the flat room topic; a broker on the generated per-sender ACL grants no write here, so a silent room means THIS topic and this identity`,
+    };
+  const leaf = msgTopic(o.room, o.nick);
+  if (!leaf)
+    return {
+      topic: flat,
+      why: `the flat room topic INSTEAD of the per-sender leaf, because nick "${o.nick}" has no topic-leaf-safe form — the per-sender ACL does NOT apply to these posts`,
+    };
+  return { topic: leaf, why: `the per-sender leaf, which is the topic a generated ACL grants to the identity that wrote it` };
+};
+
+/**
+ * The row that says what the BROKER did with a publish, appended after the attempt row it belongs to.
+ * The attempt row keeps its write-first place (the failure worth recording is work nobody saw); what no
+ * longer exists is a fire whose only state was ever `fired`. `sent` appears on a PUBACK and nowhere else.
+ */
+export const deliveryRow = (
+  base: LedgerRow,
+  o: { ok: boolean; nowMs: number; reason?: string },
+): LedgerRow => ({
+  ...base,
+  utc: iso(o.nowMs),
+  outcome: o.ok ? DELIVERY.sent : DELIVERY.failed,
+  reason: o.ok
+    ? "broker acknowledged the write (PUBACK)"
+    : (String(o.reason ?? "").trim() || "no reason recorded").slice(0, 200),
+});
 
 // ─── the fire-history table ─────────────────────────────────────────────────────────────────
 export interface LedgerRow {

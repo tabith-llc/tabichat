@@ -44,7 +44,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import mqtt from "mqtt";
 import { resolveBrokerFromDisk } from "../tabichat/broker.ts";
-import { makePemReader, redactUrl, transportDecision } from "../tabichat/tlsopts.ts";
+import { makePemReader, redactUrl, senderTopicEnabled, transportDecision } from "../tabichat/tlsopts.ts";
 import {
   PEER_STALE_AFTER_MS_DEFAULT,
   ackPayload,
@@ -124,6 +124,12 @@ if (TRANSPORT.mode === "refuse") {
   console.error(`dispatch: refusing to connect — ${(TRANSPORT.reasons ?? []).join(" | ") || "no reason recorded"}`);
   process.exit(2);
 }
+// WHICH TOPIC a post leaves on, answered by the same predicate the shipped seat answers with. This module
+// used to write the flat room topic and had no reference to the setting at all, which is how four fires
+// journalled as done reached nobody: the generated per-sender ACL grants a writer its own leaf and nothing
+// flat (leg 1679). `MQTT_SENDER_TOPIC` is therefore read here, not assumed, and the answer is printed at
+// start so an operator sees the topic BEFORE the first fire rather than after the last missing line.
+const WRITE = S.writeTarget({ room, nick: dispatchNick, senderTopic: senderTopicEnabled(env) });
 const parsed = readSchedule();
 if (!parsed.ok) {
   for (const e of parsed.errors) console.error(`DISPATCH_REFUSED ${e}`);
@@ -159,10 +165,38 @@ const client = mqtt.connect(TRANSPORT.url, {
   },
 });
 
+/**
+ * A publish this module is willing to make a claim from: QoS 1, and awaited. A 3.1.1 broker that refuses
+ * the write answers with NOTHING at all, so the wait is bounded by the module's own clock — the timeout IS
+ * the refusal, and it is journalled as one instead of becoming a quiet success.
+ */
+const publishAwaited = async (topic, payload, retain) => {
+  let timer = null;
+  try {
+    await Promise.race([
+      client.publishAsync(topic, payload, {
+        qos: S.PUBLISH_QOS,
+        ...(retain ? { retain: true } : {}),
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`no PUBACK for ${topic} within ${S.PUBACK_WAIT_MS_DEFAULT}ms — the broker did not accept the write`)),
+          S.PUBACK_WAIT_MS_DEFAULT,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+};
+
+/** The retained presence beat — a post the ledger of seats relies on, so it is waited for like any other. */
 const beat = () =>
-  client.publish(presenceTopic(room, dispatchNick), JSON.stringify({ nick: dispatchNick, status: "online", ts: Date.now() }), {
-    retain: true,
-  });
+  publishAwaited(
+    presenceTopic(room, dispatchNick),
+    JSON.stringify({ nick: dispatchNick, status: "online", ts: Date.now() }),
+    true,
+  );
 
 const present = (nick) => peerState(peers.get(nick), Date.now()) === "online";
 
@@ -176,7 +210,7 @@ const publish = async (text, to, id) => {
   const payload = roomPayload({ nick: dispatchNick, message: text, id, ts: Date.now(), to });
   // `to` above is the whole of the routing. There is no `steer` key in `roomPayload` unless a caller
   // asks for one, and no caller here does: a timer must not interrupt a lane mid-turn.
-  await client.publishAsync(`chat/${room}`, JSON.stringify(payload));
+  await publishAwaited(WRITE.topic, JSON.stringify(payload), false);
 };
 
 const runTick = async () => {
@@ -222,25 +256,41 @@ const runTick = async () => {
         try {
           await publish(line, e.to, mintId());
         } catch (err) {
+          // An announcement carries no fire and no ledger row, so its refusal is said out loud instead —
+          // the other half of the choice in spec §3.2, and never both.
           console.error(`dispatch: event line not sent: ${redactUrl(String(err?.message ?? err))}`);
         }
       }
       if (v.event === S.DISPATCH_EVENT.skipped) job.dueMs = S.nextFireUtc(e, job.dueMs);
       continue;
     }
+    // The attempt row is already down (write-first: the failure worth recording is work nobody saw). What
+    // follows is the transition spec §3 asks for — the fire reaches a terminal outcome, and `sent` appears
+    // only when the broker answered the write.
     try {
       await publish(S.firedMessage(e, v), e.to, id);
+      ledgerAppend(S.deliveryRow({ ...row, msgId: id }, { ok: true, nowMs: Date.now() }));
       inflight.set(id, { job: e.id, slot: v.slot ?? "" });
     } catch (err) {
-      console.error(`dispatch: job ${e.id} publish failed: ${redactUrl(String(err?.message ?? err))}`);
-      ledgerAppend({ ...row, outcome: "failed", reason: String(err?.message ?? err).slice(0, 200) });
+      const why = String(err?.message ?? err);
+      console.error(`dispatch: job ${e.id} publish failed: ${redactUrl(why)}`);
+      ledgerAppend(S.deliveryRow({ ...row, msgId: id }, { ok: false, nowMs: Date.now(), reason: why }));
     }
     S.releaseLock(lockDir, e.id, self);
     job.dueMs = S.nextFireUtc(e, job.dueMs);
   }
-  beat();
+  try {
+    await beat();
+    beatLost = false; // a beat that came back ends the silence; the next loss gets its own sentence
+  } catch (err) {
+    if (!beatLost) {
+      beatLost = true;
+      console.error(`dispatch: presence beat refused — ${redactUrl(String(err?.message ?? err))}`);
+    }
+  }
 };
 
+let beatLost = false; // the beat is one claim per outage, not one per tick
 let busy = false;
 const tick = async () => {
   if (busy) return; // one tick at a time: a slow publish must not stack runs of the same clock
@@ -254,13 +304,26 @@ const tick = async () => {
   }
 };
 
-client.on("connect", () => {
+client.on("connect", async () => {
   for (const w of TRANSPORT.perConnectWarnings ?? []) console.error(`[tabichat][transport] ${w}`);
   client.subscribe(presenceWild(room));
   client.subscribe(`${controlTopic(room)}/#`);
-  console.log(`dispatch: ${jobs.length} job(s) from ${scheduleFile}, speaking as ${dispatchNick} on chat/${room}`);
+  console.log(
+    `dispatch: ${jobs.length} job(s) from ${scheduleFile}, speaking as ${dispatchNick}, writing ${WRITE.topic} — ${WRITE.why}`,
+  );
   for (const j of jobs) if (j.dueMs !== null) console.log(`dispatch: ${j.entry.id} next fire ${new Date(j.dueMs).toISOString()}`);
-  beat();
+  // The presence leaf is the one topic this identity is certainly granted, so a write nobody answers there
+  // says this process cannot be heard anywhere. Say it and stop: a ticker that runs pretty and deaf is the
+  // face leg 1653 journalled four times before anybody looked.
+  try {
+    await beat();
+  } catch (err) {
+    console.error(
+      `DISPATCH_REFUSED the broker did not answer this module's own presence write — ${redactUrl(String(err?.message ?? err))}. ` +
+        `Nothing posted from ${WRITE.topic} would be delivered, so the ticker is not starting.`,
+    );
+    process.exit(2);
+  }
   tick();
   setInterval(tick, tickMs);
 });

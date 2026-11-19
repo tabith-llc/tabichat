@@ -379,6 +379,77 @@ check("…and nothing stayed behind at the old core-tools path — a shim there 
   ["sched.ts", "sched.mjs", "schedule.example.cron", "test_sched.ts"].map((f) => existsSync(join(import.meta.dir, f))),
   [false, false, false, false]);
 
+// ─── 8. the write and its outcome (spec §3: the two faults leg 1653 journalled) ──────────────
+// The truth table proves the decisions; the source-shape pair under it proves the ticker makes them, and
+// every grep there carries a control that reads the opposite answer when the token is gone.
+{
+  const flat = "chat/tabith";
+  // The three states the shipped seat's predicate has, in the module that used to have none of them.
+  const off = S.writeTarget({ room: "tabith", nick: "dispatch", senderTopic: false });
+  const on = S.writeTarget({ room: "tabith", nick: "dispatch", senderTopic: true });
+  // `topicLeaf` STRIPS what it cannot use rather than refusing, so an empty leaf needs a nick with nothing
+  // safe in it at all — a name that still yields "snowman" is a leaf, and testing that one proves nothing.
+  const noLeaf = S.writeTarget({ room: "tabith", nick: "\u2603\u2744\u2602", senderTopic: true });
+  check("the setting OFF still writes the flat room topic — the shipped default, not a private one", [off.topic, on.topic], [flat, "chat/tabith/msg/dispatch"]);
+  check("…and the per-sender leaf is the room's OWN builder's shape, not a string this module assembled",
+    on.topic, `chat/${"tabith"}/msg/${"dispatch"}`);
+  check("a nick with nothing topic-leaf-safe in it falls back to the flat topic AND SAYS SO, the way index.ts does",
+    [noLeaf.topic === flat, /per-sender ACL does NOT apply/.test(noLeaf.why)], [true, true]);
+  check("NEGATIVE — no answer this function gives is a trailing-separator topic, which is a post nobody reads",
+    [off, on, noLeaf].map((x) => x.topic.endsWith("/")), [false, false, false]);
+  check("…and every answer names what a silence on that topic would mean (R-3034: the module must not run deaf)",
+    [off, on, noLeaf].map((x) => x.why.length > 20), [true, true, true]);
+  check("POSITIVE CONTROL for the topic predicate: a nick that IS leaf-safe is not the fallback case",
+    on.topic === flat, false);
+
+  const attempt = S.ledgerRow(morning, v(morning, {}), { nowMs: NOW, msgId: "dispatch-9-cc09cc", present: true });
+  const sent = S.deliveryRow(attempt, { ok: true, nowMs: NOW + 40 });
+  const failedRow = S.deliveryRow(attempt, { ok: false, nowMs: NOW + 40, reason: "no PUBACK for chat/tabith within 10000ms" });
+  const blank = S.deliveryRow(attempt, { ok: false, nowMs: NOW + 40, reason: "   " });
+  check("an attempt row is never a delivery: what the verdict writes says fired|late, never sent",
+    ["sent", "acked"].includes(attempt.outcome), false);
+  check("`sent` exists only on the answered write, and it keeps the fire it belongs to",
+    [sent.outcome, sent.job, sent.slot, sent.msgId, sent.to],
+    ["sent", attempt.job, attempt.slot, attempt.msgId, attempt.to]);
+  check("a refused or unanswered write is journalled `failed`, with the cause as the reason a test can read",
+    [failedRow.outcome, failedRow.reason.includes("no PUBACK")], ["failed", true]);
+  check("NEGATIVE — a failure with no words still says so, so a `failed` row can never be an empty cell",
+    blank.reason, "no reason recorded");
+  check("…and the reason is bounded, because a stack trace is not a ledger column",
+    S.deliveryRow(attempt, { ok: false, nowMs: NOW + 1, reason: "x".repeat(400) }).reason.length <= 200, true);
+  check("…and the transition never rewrites the attempt it follows — the file stays append-only",
+    [attempt.outcome, attempt.reason], ["fired", v(morning, {}).reason]);
+  check("the write is QoS 1 and the wait is bounded: a 3.1.1 denial answers with nothing at all",
+    [S.PUBLISH_QOS, S.PUBACK_WAIT_MS_DEFAULT > 0], [1, true]);
+}
+{
+  // Source-shape halves of the same pair: the truth table above proves the decisions, these prove the
+  // ticker actually makes them, and each has a control that reads the opposite answer when the token goes.
+  const has = (re: RegExp) => re.test(tool);
+  check("the ticker asks the room's OWN per-sender predicate which topic it writes — the setting R-3034 says it ignored",
+    has(/senderTopicEnabled\(/) && has(/S\.writeTarget\(/), true);
+  check("POSITIVE CONTROL for that grep: the same predicate calls it absent when the token is not there",
+    /senderTopicEnabledNeverCalled\(/.test(tool), false);
+  check("no publish leaves this process at QoS 0 or unawaited — every one goes through the PUBACK wait",
+    [/client\.publish\(/.test(tool), /client\.publishAsync\(`chat\/`/.test(tool), has(/qos: S\.PUBLISH_QOS/)],
+    [false, false, true]);
+  check("the fire's terminal row is written AFTER the publish and the attempt row BEFORE it",
+    tool.indexOf("ledgerAppend(isFire") < tool.indexOf("await publish(S.firedMessage") &&
+      tool.indexOf("await publish(S.firedMessage") < tool.indexOf("S.deliveryRow({ ...row, msgId: id }, { ok: true"),
+    true);
+  check("…and the refusal path journals `failed`, not a silence",
+    has(/deliveryRow\(\{ \.\.\.row, msgId: id \}, \{ ok: false/), true);
+  check("the presence beat is awaited like any other post, and a beat that stops answering is said once",
+    [/await beat\(\)/.test(tool), /beatLost/.test(tool)], [true, true]);
+  check("the module REFUSES to start when its own presence write is unanswered — no pretty, deaf ticker",
+    [/DISPATCH_REFUSED the broker did not answer/.test(tool), /process\.exit\(2\)/.test(tool)], [true, true]);
+  check("POSITIVE CONTROL: that same pair of greps is false about a file that only logs",
+    [/DISPATCH_REFUSED the broker did not answer/.test("console.log('hi')"), /process\.exit\(2\)/.test("console.log('hi')")],
+    [false, false]);
+  check("…and the start line names the topic it will write, before the first fire rather than after the last miss",
+    has(/writing \$\{WRITE\.topic\}/), true);
+}
+
 console.log();
 if (failed) {
   console.log(`${failed} check(s) FAILED`);
