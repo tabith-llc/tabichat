@@ -388,7 +388,8 @@ check("NEGATIVE a leaf that is not the sanitised form `ackTopic` could have writ
   nickFromAckTopic(`chat/${AROOM}/_ctl/CN=lead-agent/m-1`, AROOM), "");
 
 const senderAt = tool.indexOf("const sender = nickFromAckTopic(topic, room);");
-const noLeafAt = tool.indexOf("if (!sender) return;");
+const noLeafAt = tool.indexOf("if (!sender) {");
+const retAfterNoLeaf = tool.indexOf("return;", noLeafAt);
 const conflictAt = tool.indexOf("authorship conflict");
 const clearAt = tool.indexOf("inflight.delete(o.id)");
 const ackedAt = tool.indexOf('outcome: "acked"');
@@ -398,12 +399,31 @@ check("the daemon reads the sender off the TOPIC and puts THAT in the ledger, no
 check("POSITIVE CONTROL these greps read a real file: the same predicates see the shape they are aimed at",
   [tool.includes("nickFromAckTopic"), tool.includes("schedNick")], [true, true]);
 check("a receipt with no sender leaf returns BEFORE the ledger write and BEFORE the in-flight clear",
-  [noLeafAt > senderAt, noLeafAt < clearAt, noLeafAt < ackedAt], [true, true, true]);
+  [noLeafAt > senderAt, retAfterNoLeaf > noLeafAt, retAfterNoLeaf < clearAt, retAfterNoLeaf < ackedAt],
+  [true, true, true, true]);
 check("a payload that disagrees with its leaf is refused, NAMED out loud, and cannot settle the fire",
   [conflictAt > noLeafAt, conflictAt < clearAt, /return;\s*\}\s*const fired = inflight\.get\(o\.id\);/.test(tool)],
   [true, true, true]);
 check("the refusal says both names, so the reader can tell a forgery from a typo",
   /topic names "\$\{sender\}", payload by "\$\{o\.by\}"/.test(tool), true);
+
+// Leg 1766 (F-1765-a): the writer used to be wider than the reader, so a receipt from a nick carrying
+// `.` `:` `~` `=` wrote a leaf nobody read back — and the daemon said NOTHING about it. The grammar is
+// shared now (`ackTopic` composes `topicLeaf` over `sanitizeAckId` for the sender level), and the one
+// silence that remains is the FLAT copy every honest ack carries (`index.ts` publishes it beside the
+// pinned one), which is a duplicate rather than a miss. So the daemon distinguishes them by level count:
+// two levels and unreadable is said out loud; the flat copy and the three-level lane-admin outcome are not.
+check("an unreadable SENDER LEAF is refused LOUDLY — two levels under the control topic",
+  [/levels\.length === 2/.test(tool), /is not a sender leaf the room's grammar writes/.test(tool)], [true, true]);
+check("…and the line names the leaf it could not read, so an operator can see WHICH peer is wide",
+  tool.includes('receipt not journalled: "${levels[0]}"'), true);
+check("POSITIVE CONTROL that grep: the same shape with a different index does not match",
+  tool.includes('receipt not journalled: "${levels[9]}"'), false);
+check("the FLAT copy stays quiet (it is every honest ack's duplicate, not a miss), and it returns before the loud arm",
+  [tool.indexOf("const under = topic.startsWith(") > tool.indexOf("const sender = nickFromAckTopic"),
+   tool.indexOf("levels.length === 2") > tool.indexOf("const under =")], [true, true]);
+check("no path in the ack arm can journal without a sender the topic named — the payload's word is never used",
+  [/ackPayload\(o\.id, sender,/.test(tool), /, o\.by,/.test(tool)], [true, false]);
 
 console.log();
 if (failed) {

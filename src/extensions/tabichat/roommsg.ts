@@ -685,7 +685,15 @@ export const noteRoomId = (
  * optional extra.
  */
 export const ackTopic = (room: string, by: string, id: string): string => {
-  const who = sanitizeAckId(by ?? "");
+  // ONE leaf grammar, both directions. `nickFromAckTopic` below honours a sender only when it equals
+  // `topicLeaf(sender)` — the same grammar `msgTopic`/`histTopic` and their readers share — so the writer
+  // composes it AFTER `sanitizeAckId`: the id keeps the sanitiser the board is keyed on, and the sender is
+  // narrowed into the reader's grammar so an honest receipt can never be written somewhere nobody reads.
+  // Widening the reader instead would make it honour a shape the per-nick write grant cannot describe.
+  // Consequence, bounded: two nicks outside the roster grammar (`a.b`, `a:b`) collapse to one leaf
+  // (`ab`); roster nicks are `[a-z0-9-]`, so no real sender moves, and a nick that does move is a nick
+  // whose receipts journalled NOTHING before this line existed.
+  const who = topicLeaf(sanitizeAckId(by ?? ""));
   const leaf = sanitizeAckId(id);
   // An unusable nick is NOT silently promoted to the old flat shape: a receipt that lands on
   // `_ctl/<id>` is exactly the forgery-addressable topic this change exists to remove. No board
