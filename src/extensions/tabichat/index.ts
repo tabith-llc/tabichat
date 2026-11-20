@@ -2185,7 +2185,7 @@ export default function (pi: ExtensionAPI) {
         // still runs on the payload id, because that half answers the publisher's own watch, not authorship.
         const au = ackAuthorVerdict(topic, room, msg.by as string);
         if (!au.ok) {
-          notice("record-only", `[tabichat][ack] receipt dropped, authorship conflict: ${au.why}. Nothing was recorded.`);
+          notice("record-only", `[tabichat][ack] receipt dropped: ${au.why}. Nothing was recorded.`);
           return;
         }
         if (au.mismatch) notice("record-only", `[tabichat][ack] ${au.why}; author taken from the topic.`);
