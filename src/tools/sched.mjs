@@ -18,10 +18,13 @@
 // instruction from anything but its own schedule file — the payload of a job is authored in a tracked
 // file, by a person, and reviewed like one.
 //
-// IT SPEAKS AS A SEAT. The nick is `scheduler` (default; MQTT_SCHED_NICK moves it), it holds a
+// IT SPEAKS AS A SEAT. The nick is `dispatch` (default; MQTT_SCHED_NICK moves it), it holds a
 // retained presence beat with a last-will that says offline, it reads the room's presence records to
 // decide whether its addressee is there, and its posts answer to the same length cap as any other
-// sender. No special topic, no special authority.
+// sender. No special topic, no special authority. The nick is checked where it is read: an identity
+// with no topic-leaf-safe form is a refusal at start, never a rewrite at publish time, and whatever
+// launches this process must carry the same name in its own line and in its env, or the identity and
+// the grant disagree and every post quietly loses its attribution.
 //
 // EVERY LOCATION IS DERIVED, never named — that is the site-agnostic ruling (B4). No host name, no
 // fleet path, no guest name appears in this file or in sched.mjs's two siblings, and the gate greps
@@ -30,21 +33,25 @@
 //   broker   resolveBrokerFromDisk()      room  MQTT_ROOM        nick  MQTT_SCHED_NICK
 //   state    TABICHAT_SCHED_STATE         file  TABICHAT_SCHED_FILE      ledger  TABICHAT_SCHED_LEDGER
 //   tick     SCHED_TICK_S                 zone  SCHED_DISPLAY_TZ         stale   per entry (`stale=`)
+//   overlap  per entry (`overlap=`)       catch-up  per entry (the `missed` column)  sender  MQTT_SENDER_TOPIC
 //
 // The state directory defaults under the user's agent directory, beside the room journal's own default
 // (extensions/tabichat/roomlog.ts), and NEVER under a temp path: a schedule that dies on a reboot is a
 // schedule that cannot be trusted to fire on a Friday. Point TABICHAT_SCHED_FILE at a file you track in
 // git and the schedule state is reviewed, per installation.
 //
-// THE LOCK IS THE OVERLAP RULE (B1): a job's fire takes a per-job lock file before it publishes and
-// releases it after, so a second fire cannot start while the first is running. A lock left behind by a
-// dead holder is judged, and a takeover is announced on the room — see sched.ts, which owns both.
+// THE LOCK IS THE OVERLAP RULE (B1, and the per-job field O1406 added): a job's fire takes a per-job
+// lock file before it publishes and releases it after, so a second fire cannot start while the first is
+// running. What a job may choose is only what becomes of a fire that LOST that lock — `hold-and-log`
+// (the default) keeps the slot and retries it, `drop-and-log` gives it up — and both write the fire
+// history, so no value runs a second copy. A lock left behind by a dead holder is judged, and a
+// takeover is announced on the room — see sched.ts, which owns all of it.
 import { mkdirSync, appendFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import mqtt from "mqtt";
 import { resolveBrokerFromDisk } from "../extensions/tabichat/broker.ts";
-import { makePemReader, redactUrl, transportDecision } from "../extensions/tabichat/tlsopts.ts";
+import { makePemReader, redactUrl, senderTopicEnabled, transportDecision } from "../extensions/tabichat/tlsopts.ts";
 import {
   PEER_STALE_AFTER_MS_DEFAULT,
   ackPayload,
@@ -52,6 +59,7 @@ import {
   controlTopic,
   isAck,
   msgId,
+  msgTopic,
   nickFromAckTopic,
   peerRecordWins,
   peerState,
@@ -71,6 +79,20 @@ const scheduleFile = env.TABICHAT_SCHED_FILE || join(stateDir, "schedule.cron");
 const ledgerFile = env.TABICHAT_SCHED_LEDGER || join(stateDir, "ledger.jsonl");
 const lockDir = join(stateDir, "locks");
 const schedNick = env.MQTT_SCHED_NICK || S.SCHEDULER_NICK;
+// The identity is customer-settable, so it is checked here, once, before a socket exists. A nick that
+// sanitises to a different leaf is the quiet case: the line still posts, and the per-sender grant a
+// reader relies on is the one that stopped applying to it.
+const identity = S.senderNickVerdict(schedNick);
+if (!identity.ok) {
+  console.error(`sched: refusing to start — the sender identity ${identity.why} (MQTT_SCHED_NICK, default ${S.SCHEDULER_NICK})`);
+  process.exit(2);
+}
+// The write arm is the room's own rule, not a scheduler rule. With MQTT_SENDER_TOPIC=1 this process
+// writes only chat/<room>/msg/<its own nick> — the leaf its certificate is granted — so a reader takes
+// the author from the topic rather than from a string typed into a payload. Default off, like every
+// other entry point, because a sender that writes there alone goes unread by clients that have not
+// migrated.
+const SENDER_TOPIC = senderTopicEnabled(env);
 const displayTz = env.SCHED_DISPLAY_TZ || "UTC";
 const tickMs = (Number.parseInt(env.SCHED_TICK_S ?? "", 10) || 60) * 1000;
 const seq = { n: 0 };
@@ -178,7 +200,7 @@ const publish = async (text, to, id) => {
   const payload = roomPayload({ nick: schedNick, message: text, id, ts: Date.now(), to });
   // `to` above is the whole of the routing. There is no `steer` key in `roomPayload` unless a caller
   // asks for one, and no caller here does: a timer must not interrupt a lane mid-turn.
-  await client.publishAsync(`chat/${room}`, JSON.stringify(payload));
+  await client.publishAsync(SENDER_TOPIC ? msgTopic(room, schedNick) : `chat/${room}`, JSON.stringify(payload));
 };
 
 const runTick = async () => {
@@ -227,7 +249,7 @@ const runTick = async () => {
           console.error(`sched: event line not sent: ${redactUrl(String(err?.message ?? err))}`);
         }
       }
-      if (v.event === S.SCHED_EVENT.skipped) job.dueMs = S.nextFireUtc(e, job.dueMs);
+      if (S.slotIsGivenUp(v)) job.dueMs = S.nextFireUtc(e, job.dueMs);
       continue;
     }
     try {
@@ -260,7 +282,10 @@ client.on("connect", () => {
   for (const w of TRANSPORT.perConnectWarnings ?? []) console.error(`[tabichat][transport] ${w}`);
   client.subscribe(presenceWild(room));
   client.subscribe(`${controlTopic(room)}/#`);
-  console.log(`sched: ${jobs.length} job(s) from ${scheduleFile}, speaking as ${schedNick} on chat/${room}`);
+  console.log(
+    `sched: ${jobs.length} job(s) from ${scheduleFile}, speaking as ${schedNick} on ` +
+      `${SENDER_TOPIC ? `chat/${room}/msg/${identity.nick}` : `chat/${room}`} (sender topic: ${SENDER_TOPIC ? "per-nick" : "flat"})`,
+  );
   for (const j of jobs) if (j.dueMs !== null) console.log(`sched: ${j.entry.id} next fire ${new Date(j.dueMs).toISOString()}`);
   beat();
   tick();

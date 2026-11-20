@@ -6,22 +6,29 @@
  * Truth table for the tabichat scheduler (leg 1651).
  *   bun src/tools/test_sched.ts        (exit 1 on any failure)
  *
- * WHAT THIS GATE HOLDS, and why each half is paired. The rulings it builds to (O1342–O1349) are:
- * overlap prevented by a LOCK rather than decided per tick; a missed-fire setting carried by EVERY
- * entry and refused when it is missing; the scheduler on-room as `scheduler`; a host that is DERIVED
- * and never named; and state stored in UTC. Each is a gate, and every gate here gets its rejection
- * case, because a check that only passes the happy path is the class this project has been bitten by.
+ * WHAT THIS GATE HOLDS, and why each half is paired. The rulings it builds to are O1342–O1349 for the
+ * lock, the clock and the identity, plus the four owner words of 2026-11-20 (O1406–O1410) for the
+ * per-job settings. They are: a double-run prevented by a LOCK, with a per-job `overlap` field that
+ * decides only the fate of a fire that lost the lock; a per-job catch-up setting whose absence means
+ * skip-and-log; the scheduler on-room as `dispatch`; a host that is DERIVED and never named; state
+ * stored in UTC; and a sender identity that is checked before it posts. Each is a gate, and every gate
+ * here gets its rejection case, because a check that only passes the happy path is the class this
+ * project has been bitten by.
  *
  *   (a) a second fire while the lock is held produces no duplicate post   → a free lock does fire
  *   (b) a stale lock taken over emits the named event                     → a live holder is not taken
- *   (c) an entry missing its missed-fire setting is refused at authoring  → the same line with `asap`
- *                                                                          parses, and a made-up value
- *                                                                          is refused too
+ *   (c) a job that declares no catch-up setting is accepted, and takes     → a job that declares `asap`
+ *       skip-and-log (O1407)                                                 still fires late
+ *   (c2) an `overlap=` value that is not one of the two is refused         → the same line with a
+ *       (O1406), and neither value runs while the lock is held               declared value is accepted
  *   (d) a wall-time authoring round-trip prints the UTC value             → a bad zone is refused, and a
  *                                                                          UTC entry echoes UTC with no
  *                                                                          conversion to make
  *   (e) no fleet name, fleet path or guest name in the shipped surface    → the same predicate sees the
  *                                                                          token when it is present
+ *   (f) a sender identity that would be rewritten into another topic leaf → the default nick posts as
+ *       is refused before it connects (O1408, O1410)                       itself, and is granted as
+ *                                                                          itself
  *
  * THE CLOCK AND THE BROKER ARE NEVER PRESENT HERE. Every decision takes `nowMs` as a number, so no
  * cell waits, and no cell needs a broker — which is also the proof of the bar that the lock must work
@@ -75,15 +82,42 @@ const refusal = (line: string): string => {
   return r.ok ? `PARSED (${r.entry.id})` : r.error;
 };
 
-// (c) — the field the ruling made mandatory.
-check("CELL (c) an entry with NO missed-fire setting is refused at authoring",
-  refusal("0 8 * * * cron bot-a id=x hello there").startsWith("no missed-fire setting"), true);
-check("CELL (c) POSITIVE CONTROL — the same line with `asap` parses (so the refusal is the field's absence)",
-  S.parseScheduleLine("0 8 * * * cron asap bot-a id=x hello there", 7).ok, true);
-check("CELL (c) and a made-up value is refused too — `maybe` is not a missed-fire setting",
-  refusal("0 8 * * * cron maybe bot-a id=x hello").startsWith("no missed-fire setting"), true);
-check("CELL (c) NEITHER CLASS DEFAULT EXISTS: an author cannot ask for stacking, the option the lock replaced",
-  refusal("0 8 * * * cron stack bot-a id=x hello").startsWith("no missed-fire setting"), true);
+// (c) — catch-up: O1407 makes the column optional, so the absence is an answer, not a refusal.
+check("CELL (c) a job that declares NO catch-up column is accepted and takes skip",
+  ((r) => (r.ok ? [r.entry.missed, r.entry.overlap] : `refused — ${r.error}`))(
+    S.parseScheduleLine("0 8 * * * cron bot-a id=x hello there", 1)),
+  ["skip", "hold-and-log"]);
+check("CELL (c) POSITIVE CONTROL — the same line with `asap` parses as asap (so the default is the column's absence)",
+  ((r) => (r.ok ? r.entry.missed : "refused"))(S.parseScheduleLine("0 8 * * * cron asap bot-a id=x hello there", 7)),
+  "asap");
+check("CELL (c) and skip declared is the same answer as saying nothing, which is what a default must be",
+  ((r) => (r.ok ? r.entry.missed : "refused"))(S.parseScheduleLine("0 8 * * * cron skip bot-a id=x hello", 7)),
+  "skip");
+check("CELL (c) A MISSPELT CATCH-UP VALUE IS STILL REFUSED AT AUTHORING — the columns shift, the recipient " +
+      "slot eats the typo, and the required id= is then gone",
+  refusal("0 8 * * * cron maybe bot-a id=x hello there").startsWith("no id="), true);
+check("CELL (c) …and so is `stack`, the option the lock replaced: it is read as a recipient, not honoured",
+  refusal("0 8 * * * cron stack bot-a id=x hello there").startsWith("no id="), true);
+check("CELL (c) the default is not negotiable from the option list either — `missed=` is not an option",
+  refusal("0 8 * * * cron asap bot-a id=x missed=skip hello").startsWith("unknown option"), true);
+
+// (c2) — overlap: O1406 makes it per-job, O1409 gives it a default, R-3020 bounds its values.
+check("CELL (c2) a declared `overlap=hold-and-log` is the entry's answer",
+  ((r) => (r.ok ? r.entry.overlap : "refused"))(
+    S.parseScheduleLine("0 8 * * * cron asap bot-a id=x overlap=hold-and-log hello", 1)),
+  "hold-and-log");
+check("CELL (c2) and a declared `overlap=drop-and-log` is a different, observably different answer",
+  ((r) => (r.ok ? r.entry.overlap : "refused"))(
+    S.parseScheduleLine("0 8 * * * cron asap bot-a id=x overlap=drop-and-log hello", 1)),
+  "drop-and-log");
+check("CELL (c2) NEGATIVE — a value that would stack two runs is refused, by name",
+  refusal("0 8 * * * cron asap bot-a id=x overlap=stack hello").startsWith("overlap 'stack' is not one of"), true);
+check("CELL (c2) NEGATIVE — so is `run-anyway`, the other shape of the same request",
+  refusal("0 8 * * * cron asap bot-a id=x overlap=run-anyway hello").includes("nothing here runs a second copy"), true);
+check("CELL (c2) NEGATIVE — and an empty `overlap=` is a refusal, not a silent default",
+  refusal("0 8 * * * cron asap bot-a id=x overlap= hello").startsWith("overlap ''"), true);
+check("CELL (c2) the two values are the whole set: no third value exists to stack with",
+  S.OVERLAP_VALUES, ["hold-and-log", "drop-and-log"]);
 
 check("an unknown job type is refused", refusal("0 8 * * * daily asap bot-a id=x hi").startsWith("unknown job type"), true);
 check("the room-wide recipient value is refused — a cron line cannot author a broadcast",
@@ -114,6 +148,36 @@ check("a line with too few columns is refused instead of guessing the text",
   refusal("0 8 * * * cron asap").startsWith("expected"), true);
 check("a zone that is not an IANA name is refused — times must not fall through to box-local",
   refusal("0 8 * * * cron asap bot-a id=x tz=Mars/Nowhere hi").includes("IANA name"), true);
+
+// ─── 1b. THE BOTH-HALVES TABLE: each per-job setting, its accepted forms and its refusals ────
+// One table, three fields, every value in both directions. The accepted half names the answer the
+// entry must carry; the refused half names the sentence the author must be told.
+const accepted: [string, [string, string, string]][] = [
+  ["0 8 * * * cron asap bot-a id=t1 hi",                 ["asap", "hold-and-log", "bot-a"]],
+  ["0 8 * * * cron skip bot-a id=t2 hi",                 ["skip", "hold-and-log", "bot-a"]],
+  ["0 8 * * * cron bot-a id=t3 hi",                       ["skip", "hold-and-log", "bot-a"]],
+  ["0 8 * * * cron bot-a id=t4 overlap=hold-and-log hi",  ["skip", "hold-and-log", "bot-a"]],
+  ["0 8 * * * cron bot-a id=t5 overlap=drop-and-log hi",  ["skip", "drop-and-log", "bot-a"]],
+  ["0 8 * * * cron asap bot-a id=t6 overlap=drop-and-log hi", ["asap", "drop-and-log", "bot-a"]],
+  ["0 8 * * * cron skip wren,courier id=t7 overlap=hold-and-log hi", ["skip", "hold-and-log", "wren,courier"]],
+];
+for (const [line, want] of accepted) {
+  const r = S.parseScheduleLine(line, 1);
+  check(`table ACCEPT ${line}`, r.ok ? [r.entry.missed, r.entry.overlap, r.entry.to] : `refused — ${r.error}`, want);
+}
+const refused: [string, string][] = [
+  ["0 8 * * * cron asap bot-a id=t8 overlap=hold hi", "overlap 'hold' is not one of"],
+  ["0 8 * * * cron asap bot-a id=t9 overlap=DROP-AND-LOG hi", "overlap 'DROP-AND-LOG' is not one of"],
+  ["0 8 * * * cron asap bot-a id=t10 overlap=drop-and-log,hold hi", "overlap 'drop-and-log,hold' is not one of"],
+  ["0 8 * * * cron asap all id=t11 hi", "is the room-wide value"],
+  ["0 8 * * * cron asap @all id=t12 hi", "is the room-wide value"],
+  ["0 8 * * * cron asap bot-a id=t13 tz=Local hi", "is not an IANA name"],
+  ["0 8 * * * cron asap bot-a id=t14 stale=0 hi", "stale '0' is not a positive number"],
+  ["0 8 * * * cron asap bot-a overlap=drop-and-log hi", "no id="],
+  ["0 8 * * * cron asap bot-a id=t15 id=t16 hi", "appears twice"],
+];
+for (const [line, needle] of refused)
+  check(`table REFUSE ${line}`, refusal(line).startsWith(needle) || refusal(line).includes(needle), true);
 
 // whole-file load, and the identity collision that would share one lock
 const twoSameId = S.parseSchedule(`${MORNING}\n0 9 * * * cron asap bot-a id=morning second line\n`);
@@ -244,8 +308,25 @@ const acquired = (e: S.SchedEntry) => ({ kind: "acquired", lock: S.newLock(e, ho
 const v = (e: S.SchedEntry, over: Partial<Parameters<typeof S.schedVerdict>[0]>) =>
   S.schedVerdict({ entry: e, nowMs: NOW, dueMs: NOW, acquired: acquired(e), targetPresent: true, ...over });
 
-check("row 1 — overlap is a lock outcome, and the verdict has no skip-or-stack option",
+check("row 1 — the lock answers the double-run, and a held fire does not run whatever its entry says",
   v(morning, { acquired: heldAcq as never }).event, S.SCHED_EVENT.heldLock);
+check("row 1b — under the default `hold-and-log` the slot is kept, the hold is logged, and nothing runs",
+  ((x) => [x.fire, x.hold, x.drop, x.event, x.reason.includes("held by"), x.reason.includes("retried")])(
+    v(morning, { acquired: heldAcq as never })),
+  [false, true, false, S.SCHED_EVENT.heldLock, true, true]);
+// The same tick, the same held lock, the other declared value: R-3020 says the only thing that may
+// differ is what becomes of the slot, so these two cells are the pair that proves it.
+const dropJob = entryOf("0 8 * * * cron asap bot-a id=drop-once overlap=drop-and-log keep the queue tidy");
+const dropHeld = v(dropJob, { acquired: heldAcq as never });
+const holdHeld = v(morning, { acquired: heldAcq as never });
+check("row 1c — and under `drop-and-log` the fire STILL does not run: the field cannot switch the lock off",
+  [dropHeld.fire, dropHeld.hold, dropHeld.event], [false, true, S.SCHED_EVENT.heldLock]);
+check("row 1c …but the hold is observable as a different decision, in the verdict and in the reason line",
+  [dropHeld.drop, dropHeld.reason !== holdHeld.reason, dropHeld.reason.includes("given up")], [true, true, true]);
+check("row 1d NEITHER VALUE LOSES THE RECORD — both still name the event that a reader sees",
+  [holdHeld.event === S.SCHED_EVENT.heldLock, dropHeld.event === S.SCHED_EVENT.heldLock], [true, true]);
+check("row 1e — so a tick, per job, can produce at most one run: two askers, one acquired",
+  [holdHeld.fire, dropHeld.fire].filter(Boolean).length, 0);
 check("row 5 — a slept-through slot with missed=asap fires late and says late",
   ((x) => [x.fire, x.event, x.lateMs])(v(morning, { nowMs: NOW + 3_600_000 })), [true, S.SCHED_EVENT.late, 3_600_000]);
 check("row 6 — the same slot with missed=skip does not fire late, and posts the skip",
@@ -253,6 +334,20 @@ check("row 6 — the same slot with missed=skip does not fire late, and posts th
   [false, S.SCHED_EVENT.skipped, true]);
 check("row 5/6 POSITIVE CONTROL — a slot due right now is neither late nor skipped, for either setting",
   [v(morning, {}).event, v(scan, {}).event], [S.SCHED_EVENT.fired, S.SCHED_EVENT.fired]);
+// CELL (c) at the fire end: the catch-up default must be proven by what a job DOES, not only by what
+// it parses to. A job that declares nothing is the quiet case O1407 named.
+const quietJob = entryOf("0 8 * * * cron bot-a id=undeclared check the queue");
+check("row 6b — a job that declares NO catch-up setting does not fire late; it skips and says how late",
+  ((x) => [x.fire, x.event, x.reason.includes("missed 3600s"), x.reason.includes("skip until next fire")])(
+    v(quietJob, { nowMs: NOW + 3_600_000 })),
+  [false, S.SCHED_EVENT.skipped, true, true]);
+check("row 6b POSITIVE CONTROL — the same slept-through slot with `asap` declared DOES fire late",
+  ((x) => [x.fire, x.event])(v(morning, { nowMs: NOW + 3_600_000 })), [true, S.SCHED_EVENT.late]);
+check("row 6c — the slot is given up by a skip and by a dropped hold, and is kept by a held lock and by an " +
+      "addressee that is away",
+  [S.slotIsGivenUp(v(quietJob, { nowMs: NOW + 3_600_000 })), S.slotIsGivenUp(dropHeld),
+   S.slotIsGivenUp(holdHeld), S.slotIsGivenUp(v(morning, { targetPresent: false }))],
+  [true, true, false, false]);
 check("row 8 — a job addressed to a seat that is not present is recorded NOT-DELIVERED, not pending",
   ((x) => [x.fire, x.hold, x.event, x.reason.includes("not-delivered")])(v(morning, { targetPresent: false })),
   [false, true, S.SCHED_EVENT.offline, true]);
@@ -285,6 +380,9 @@ check("an on-time fire is journalled as fired, with the message id that went out
 check("a held fire is journalled as held, and keeps the reason that explains it",
   ((x) => [x.outcome, x.reason.includes("held by")])(S.ledgerRow(morning, v(morning, { acquired: heldAcq as never }), { nowMs: NOW })),
   ["held", true]);
+check("a fire that lost the lock under `drop-and-log` is journalled as dropped, never as a silent nothing",
+  ((x) => [x.outcome, x.reason.includes("held by")])(S.ledgerRow(dropJob, dropHeld, { nowMs: NOW })),
+  ["dropped", true]);
 check("the ledger anchor reads the newest slot for ITS OWN job and ignores another job's rows",
   S.lastSlotMs(
     `${S.ledgerLine({ ...row, job: "other", slot: "2026-11-18T08:00:00.000Z" })}\n${S.ledgerLine({ ...row, slot: "2026-11-19T08:00:00.000Z" })}\n`,
@@ -301,7 +399,20 @@ check("dueSlotFor with no history at all anchors on the boot instant, so a fresh
   [S.lastSlotMs("", "morning"), S.dueSlotFor(morning, NOW, "")],
   [null, Date.parse("2026-11-20T08:00:00.000Z")]);
 
-// ─── 6. CELL (e): the shipped surface names no site (B4) ─────────────────────────────────────
+// ─── 6b. CELL (f): the sender identity is checked as an identity, not rewritten as a string ────
+check("CELL (f) the shipped default nick is `dispatch` (O1408)", S.SCHEDULER_NICK, "dispatch");
+check("CELL (f) the default is topic-leaf-safe as written, so its grant and its topic name one lane",
+  ((x) => [x.ok, x.nick])(S.senderNickVerdict(S.SCHEDULER_NICK)), [true, "dispatch"]);
+check("CELL (f) a nick that sanitises to a DIFFERENT leaf is refused — that is the silent-grant case",
+  ((x) => [x.ok, x.why.includes("sanitises to")])(S.senderNickVerdict("dis patch")), [false, true]);
+check("CELL (f) …and so is one carrying a topic wildcard, which would address levels it does not own",
+  S.senderNickVerdict("dispatch/#").ok, false);
+check("CELL (f) and an empty value is refused, not borrowed back from the default at publish time",
+  ((x) => [x.ok, x.nick])(S.senderNickVerdict("   ")), [false, ""]);
+check("CELL (f) POSITIVE CONTROL — the env form a site actually sets is accepted unchanged",
+  ((x) => [x.ok, x.nick])(S.senderNickVerdict("sched-nightly")), [true, "sched-nightly"]);
+
+// ─── 6c. CELL (e): the shipped surface names no site (B4) ─────────────────────────────────────
 // The banned tokens are HEX-ENCODED so neither this gate nor the files it reads can contain the
 // plaintext they forbid — the same reason .githooks/forbidden-strings.hex is hex. Re-derive one with:
 //   printf '<token>' | xxd -p
@@ -351,6 +462,14 @@ check("the presence beat is retained and the last-will says offline, which is wh
   [/will:\s*\{[\s\S]{0,200}status:\s*"offline"/.test(tool), /retain:\s*true/.test(tool)], [true, true]);
 check("the ledger is written before the publish, on the same lost-work principle as the exit log",
   tool.indexOf("ledgerAppend(isFire") < tool.indexOf("await publish(S.firedMessage"), true);
+check("CELL (f) the daemon checks its identity BEFORE it connects, and exits non-zero on a bad one",
+  [/S\.senderNickVerdict\(schedNick\)/.test(tool), /refusing to start/.test(tool)], [true, true]);
+check("CELL (f) and the writer honours the room's own per-sender gate instead of always writing the flat topic",
+  [/senderTopicEnabled\(env\)/.test(tool), /msgTopic\(room, schedNick\)/.test(tool)], [true, true]);
+check("CELL (f) POSITIVE CONTROL — the flat topic is still the shipped default arm, so nothing moves alone",
+  /: `chat\/\$\{room\}`, JSON\.stringify\(payload\)/.test(tool), true);
+check("a slot given up by `skip` or by a dropped hold is advanced, so neither is retried forever",
+  /if \(S\.slotIsGivenUp\(v\)\) job\.dueMs = S\.nextFireUtc\(e, job\.dueMs\)/.test(tool), true);
 check("state is never a temp path in the product: the default hangs off the home agent dir",
   [/.pi\/agent\/tabichat-scheduler/.test(tool), /tmpdir\(\)/.test(tool)], [true, false]);
 check("and the fire history is a table, so the columns named in the design are the columns written",

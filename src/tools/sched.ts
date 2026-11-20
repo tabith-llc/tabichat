@@ -15,16 +15,20 @@
  * both by path the caller derives, and both guarded — a lock it cannot read is judged by its
  * timestamp, never trusted as free.
  *
- * WHY THE LOCK EXISTS AT ALL (ruling B1): no cron-related job may be double-run. Overlap is therefore
- * PREVENTED, not decided per tick: a second fire cannot
- * start while the first holds the lock, so the verdict function has no skip-or-stack option to offer.
- * The cost of a lock is a holder that dies and leaves it behind, which stops a job silently — so the
- * lock is judged on age and on the life of its holder, and a takeover is a visible named event.
+ * WHY THE LOCK EXISTS AT ALL (ruling B1, and the boundary R-3020 keeps): no cron-related job may be
+ * double-run. Overlap is PREVENTED by the lock and is never decided per tick: a second fire cannot
+ * start while the first holds the lock. The per-job `overlap` field (O1406) decides the fate of a fire
+ * that LOST the lock, and nothing else — `hold-and-log` keeps the slot and retries it once the holder
+ * finishes, `drop-and-log` gives that slot up. Both write the record, and no value runs a second copy,
+ * so the field cannot switch the lock off. The cost of a lock is a holder that dies and leaves it
+ * behind, which stops a job silently — so the lock is judged on age and on the life of its holder, and
+ * a takeover is a visible named event.
  *
- * WHY THE MISSED-FIRE FIELD IS REQUIRED (B1's second property, which also answers B2): every entry
- * carries `asap` (at-least-once) or `skip` (at-most-once), chosen by the job author. A per-class
- * default is superseded, so an entry with no `missed` is a CONFIGURATION ERROR refused at authoring —
- * it must never pick up a quiet default at fire time.
+ * WHY THE MISSED-FIRE FIELD IS PER-JOB AND OPTIONAL (B1's second property, defaulting as O1407 gives
+ * it): every entry chooses `asap` (at-least-once) or `skip` (at-most-once) for a slot this box slept
+ * through. A line that names neither is valid and takes `skip`: the missed window is logged and waits
+ * for its next fire, so an undeclared job never delivers late on its own. The column is still read in
+ * the place it has always sat, so a schedule written before this default parses exactly as it did.
  *
  * WHY EVERY STORED TIME IS UTC (B5, and root §13): stored values and every comparison are UTC and
  * ISO-8601 with an offset. A wall-authored entry keeps the author's zone as its RULE because the
@@ -37,9 +41,12 @@
  */
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { ALL_LANES, addressTokens, recipientField } from "../extensions/tabichat/mention.ts";
+import { topicLeaf } from "../extensions/tabichat/roommsg.ts";
 
-/** The two missed-fire settings an author may choose. Neither is a default: absence is refused. */
+/** The two missed-fire settings an author may choose. A line that names neither takes MISSED_DEFAULT. */
 export const MISSED_VALUES = ["asap", "skip"];
+/** What a job that declares no catch-up setting gets: the missed slot is logged, not fired late. */
+export const MISSED_DEFAULT = "skip";
 /** The two job kinds. `intake` parses and holds: its watcher is a later leg. */
 export const JOB_TYPES = ["cron", "intake"];
 
@@ -47,10 +54,17 @@ export const JOB_TYPES = ["cron", "intake"];
 export const LOCK_STALE_DEFAULT_S = 3600;
 /** A slot this far past due is not "due now", it was MISSED, and the entry's `missed` field decides. */
 export const DUE_GRACE_MS_DEFAULT = 90_000;
-/** The nick this scheduler speaks as (B3: a seat on the room, present and acked like any other). */
-export const SCHEDULER_NICK = "scheduler";
+/** The two fates of a fire that could not take the lock. Both hold it; neither runs a second copy. */
+export const OVERLAP_HOLD = "hold-and-log";
+export const OVERLAP_DROP = "drop-and-log";
+export const OVERLAP_VALUES = [OVERLAP_HOLD, OVERLAP_DROP];
+/** A job that says nothing about overlap waits for the lock and logs the wait (O1409, closed). */
+export const OVERLAP_DEFAULT = OVERLAP_HOLD;
+
+/** The nick this scheduler speaks as (B3: a seat on the room, present and acked like any other; O1408 names it). */
+export const SCHEDULER_NICK = "dispatch";
 /** The option keys a schedule line may carry. An unknown key is a refusal, never prompt text. */
-export const ENTRY_OPTIONS = ["id", "tz", "stale"];
+export const ENTRY_OPTIONS = ["id", "tz", "stale", "overlap"];
 
 export const SCHED_EVENT = {
   fired: "SCHED_FIRED",
@@ -71,6 +85,7 @@ export interface SchedEntry {
   id: string;
   type: string;
   missed: string;
+  overlap: string;
   to: string;
   tz: string;
   staleS: number;
@@ -242,7 +257,7 @@ export const authorConfirm = (e: SchedEntry, fromMs: number, displayTz = "UTC"):
   if (next === null) return `job ${e.id}: nothing in the next 400 days matches — check the date fields`;
   const shown = displayTz === "UTC" || displayTz === e.tz ? "" : ` | shown in ${displayTz}: ${iso(next)}`;
   return (
-    `job ${e.id}: rule "${e.cron}" in ${e.tz}, missed-fire ${e.missed}, to ${e.to} — ` +
+    `job ${e.id}: rule "${e.cron}" in ${e.tz}, missed-fire ${e.missed}, overlap ${e.overlap}, to ${e.to} — ` +
     `next fire ${iso(next)} (UTC)` +
     (shown ? `${shown} | stored UTC` : " | stored UTC")
   );
@@ -250,10 +265,11 @@ export const authorConfirm = (e: SchedEntry, fromMs: number, displayTz = "UTC"):
 
 // ─── the schedule file ────────────────────────────────────────────────────────────────────────
 /**
- * One line: `min hour dom mon dow type missed to [id=.. tz=.. stale=..] prompt text`.
+ * One line: `min hour dom mon dow type [missed] to [id=.. tz=.. stale=.. overlap=..] prompt text`.
  *
  * Five crontab(5) fields (the syntax is reused on purpose — no invented time language to document),
- * then the two fields this ruling added, then the recipient, then options, then the text.
+ * then the catch-up column, which an author may leave out, then the recipient, then options, then the
+ * text.
  * `to` is the recipient FIELD, not prose: it is normalised by `recipientField` and the room-wide value
  * is refused, because a cron line is not a person authorising a fleet send.
  */
@@ -262,12 +278,16 @@ export const parseScheduleLine = (raw: string, line: number): Parsed => {
   const refuse = (error: string): Refusal => ({ ok: false, line, error });
   // Seven mandatory columns, then options and free text. The tail is captured rather than split, so
   // the prompt keeps its own spacing and a `to` that reads like a column name cannot be found twice.
-  const m = /^(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+([\s\S]*))?$/.exec(t);
-  if (!m)
-    return refuse(
-      "expected 'min hour dom mon dow type missed to <option…> text' — got " + t.split(/\s+/).length + " fields",
-    );
-  const fields = m.slice(1, 9);
+  const m = /^(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+([\s\S]*))?$/.exec(t);
+  const shape = "expected 'min hour dom mon dow type [missed] to <option…> text' — got ";
+  if (!m) return refuse(shape + t.split(/\s+/).length + " fields");
+  const fields = m.slice(1, 7);
+  /** The next whitespace-terminated token and the text after it, or null once the line has run out. */
+  const peel = (s: string): [string, string] | null => {
+    const g = /^(\S+)(?:\s+([\s\S]*))?$/.exec(s);
+    return g ? [g[1], (g[2] ?? "").replace(/^\s+/, "")] : null;
+  };
+  let tail = (m[7] ?? "").replace(/^\s+/, "");
 
   const nums: number[][] = [];
   for (let i = 0; i < 5; i++) {
@@ -279,21 +299,29 @@ export const parseScheduleLine = (raw: string, line: number): Parsed => {
 
   const type = fields[5];
   if (!JOB_TYPES.includes(type)) return refuse(`unknown job type '${type}' — expected ${JOB_TYPES.join("|")}`);
-  const missed = fields[6];
-  if (!MISSED_VALUES.includes(missed))
-    return refuse(
-      `no missed-fire setting — '${missed}' is not one of ${MISSED_VALUES.join("|")}. ` +
-        `Every entry carries its own; there is no class default to fall back on`,
-    );
+  // The catch-up column is optional (O1407), so it is read BY VALUE: a token that is one of
+  // MISSED_VALUES fills the column, and anything else is the recipient. That keeps `to` in the column
+  // every shipped schedule has it in. The one case this costs is a misspelt catch-up value, which is
+  // then read as the recipient: the fire records that named lane as not present instead of delivering
+  // to anybody else, and `--check` prints the resolved recipient, which is where it is caught.
+  let missedPos = "";
+  let p = peel(tail);
+  if (p !== null && MISSED_VALUES.includes(p[0])) {
+    missedPos = p[0];
+    tail = p[1];
+    p = peel(tail);
+  }
+  if (p === null) return refuse(shape + t.split(/\s+/).length + " fields");
+  const toRaw = p[0];
+  let rest = p[1];
 
-  const to = recipientField(fields[7]);
-  if (to === "") return refuse(`recipient '${fields[7]}' names nobody`);
+  const to = recipientField(toRaw);
+  if (to === "") return refuse(`recipient '${toRaw}' names nobody`);
   if (addressTokens(to).includes(ALL_LANES))
-    return refuse(`recipient '${fields[7]}' is the room-wide value — a schedule line cannot author a broadcast`);
+    return refuse(`recipient '${toRaw}' is the room-wide value — a schedule line cannot author a broadcast`);
 
   // Options, then the text. An unrecognised `k=v` in this position is a typo of a known key, so it is
   // refused here rather than silently becoming part of the prompt the room will read.
-  let rest = (m[9] ?? "").replace(/^\s+/, "");
   const opts: Record<string, string> = {};
   for (;;) {
     const m = /^([A-Za-z][A-Za-z0-9_-]*)=(\S*)(\s|$)/.exec(rest);
@@ -310,6 +338,17 @@ export const parseScheduleLine = (raw: string, line: number): Parsed => {
   if (!id) return refuse("no id= — the lock and the ledger are keyed on a job identity the author names");
   if (!/^[A-Za-z0-9_-]+$/.test(id)) return refuse(`id '${id}' is not a lock-name-safe token`);
 
+  // `overlap` is the field the owner made per-job (O1406), and leaving it out is a valid answer: the
+  // default is the shipped behaviour, hold the slot and log it (O1409). It is an OPTION rather than a
+  // column because a new mandatory column would move `to` out of the position every existing line has
+  // it in, which is how a correct-looking change silently re-reads a customer's schedule.
+  const overlap = opts.overlap === undefined ? OVERLAP_DEFAULT : opts.overlap;
+  if (!OVERLAP_VALUES.includes(overlap))
+    return refuse(
+      `overlap '${opts.overlap}' is not one of ${OVERLAP_VALUES.join("|")} — a fire that lost the lock ` +
+        `either waits for it and logs, or gives the slot up and logs; nothing here runs a second copy`,
+    );
+
   const tz = opts.tz ?? "UTC";
   if (!zoneIsKnown(tz)) return refuse(`zone '${tz}' is not an IANA name — times must not fall through to box-local`);
   const staleRaw = opts.stale ?? "";
@@ -320,7 +359,8 @@ export const parseScheduleLine = (raw: string, line: number): Parsed => {
     line,
     id,
     type,
-    missed,
+    missed: missedPos === "" ? MISSED_DEFAULT : missedPos,
+    overlap,
     to,
     tz,
     staleS,
@@ -507,18 +547,21 @@ export interface Verdict {
   slot?: string;
   lateMs?: number;
   tookOver?: boolean;
+  /** a held fire this entry gives up rather than retries — the `drop-and-log` half of `overlap` */
+  drop?: boolean;
 }
 
 /**
- * THE ONE DECISION. Overlap is not one of its options — the lock in `acquireLock` is what prevents a
- * double-run, and this function reports what the tick means given the lock's answer, presence, and the
- * entry's own missed-fire setting. It touches nothing: the clock, the lock read, and the presence
- * snapshot all arrive as arguments.
+ * THE ONE DECISION. A double-run is not one of its options — the lock in `acquireLock` is what
+ * prevents it, and this function reports what the tick means given the lock's answer, presence, the
+ * entry's own missed-fire setting, and the entry's own overlap setting. It touches nothing: the clock,
+ * the lock read, and the presence snapshot all arrive as arguments.
  *
- * Order is the design: the lock first (a live run outranks everything), then presence (a job that fired
- * at a seat that is not there is NOT delivered, and says so), then the slot itself, where a window the
- * box slept through is settled by `missed` — `asap` fires late and calls itself late, `skip` posts the
- * skip and waits for its next fire.
+ * Order is the design: the lock first (a live run outranks everything, and a fire that lost it does not
+ * run, whatever its entry says), then presence (a job that fired at a seat that is not there is NOT
+ * delivered, and says so), then the slot itself, where a window the box slept through is settled by
+ * `missed` — `asap` fires late and calls itself late, `skip` posts the skip and waits for its next
+ * fire.
  */
 export const schedVerdict = (o: {
   entry: SchedEntry;
@@ -537,8 +580,23 @@ export const schedVerdict = (o: {
       event: SCHED_EVENT.watcher,
       reason: "the intake watcher is not shipped — this entry is read and held, not dropped",
     };
-  if (o.acquired.kind === "held")
-    return { fire: false, hold: true, event: SCHED_EVENT.heldLock, reason: o.acquired.why };
+  if (o.acquired.kind === "held") {
+    // The lock has already answered the only question it asks: this fire does not run. What the entry
+    // decides is whether the slot is retried when the holder finishes or is given up — and the record
+    // is written either way, because a hold nobody can see is a job that stopped quietly.
+    const drop = e.overlap === OVERLAP_DROP;
+    return {
+      fire: false,
+      hold: true,
+      drop,
+      event: SCHED_EVENT.heldLock,
+      reason:
+        o.acquired.why +
+        (drop
+          ? " — entry says drop, so this slot is given up and the record is its trace"
+          : " — entry says hold, so this slot waits for the lock and is retried"),
+    };
+  }
   const tookOver = o.acquired.kind === "took-over";
   if (!o.targetPresent)
     return {
@@ -582,6 +640,30 @@ export const schedVerdict = (o: {
   };
 };
 
+/**
+ * Is this the end of the slot, or is the slot still owed? Two answers give it up: an entry whose
+ * catch-up setting is `skip`, and an entry whose overlap setting is `drop-and-log` losing the lock.
+ * Everything else — a hold under `hold-and-log`, an addressee that is not present — keeps it owed.
+ */
+export const slotIsGivenUp = (v: Verdict): boolean => v.event === SCHED_EVENT.skipped || v.drop === true;
+
+/**
+ * Is this a sender identity a reader can attribute? The nick is customer-settable (O1408) and the same
+ * string is the topic leaf, the certificate subject, and the leaf a per-sender grant names, so the bar
+ * is the roster's own: [A-Za-z0-9_-] as written. A nick that sanitises to a DIFFERENT string is refused
+ * here rather than rewritten at publish time, because the rewrite is the case where the grant silently
+ * stops applying while every line still goes out.
+ */
+export const senderNickVerdict = (raw: string): { ok: boolean; nick: string; why: string } => {
+  const nick = (raw ?? "").trim();
+  if (nick === "") return { ok: false, nick, why: "it is empty — a sender that names nobody cannot be granted, checked or answered" };
+  const leaf = topicLeaf(nick);
+  if (leaf === "") return { ok: false, nick, why: `'${nick}' has no topic-leaf-safe form` };
+  if (leaf !== nick)
+    return { ok: false, nick, why: `'${nick}' sanitises to '${leaf}', so the topic it writes and the identity a reader sees would differ` };
+  return { ok: true, nick, why: "" };
+};
+
 /** What a fired job puts in the room: a reminder with its origin re-readable, never a dispatch. */
 export const firedMessage = (e: SchedEntry, v: Verdict): string => {
   const late = v.lateMs ? `late by ${Math.round(v.lateMs / 1000)}s (was due ${v.slot})` : `due ${v.slot}`;
@@ -612,7 +694,10 @@ export const ledgerRow = (
   utc: iso(o.nowMs),
   job: e.id,
   slot: v.slot ?? "",
-  outcome: v.fire ? (v.lateMs ? "late" : "fired") : v.hold ? "held" : v.event === SCHED_EVENT.skipped ? "skipped" : "none",
+  outcome:
+    v.fire ? (v.lateMs ? "late" : "fired")
+      : v.hold ? (v.drop ? "dropped" : "held")
+      : v.event === SCHED_EVENT.skipped ? "skipped" : "none",
   reason: v.reason,
   msgId: o.msgId ?? "",
   to: e.to,
