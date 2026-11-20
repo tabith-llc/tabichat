@@ -694,6 +694,28 @@ export const ackTopic = (room: string, by: string, id: string): string => {
 };
 
 /**
+ * The sender a `chat/<room>/_ctl/<sender>/<message-id>` receipt asserts, or "" when the topic is not
+ * of that shape. The read half of `ackTopic` above, in the same pair the tail board ships
+ * (`histTopic`/`nickFromHistTopic`, `msgTopic`/`nickFromMsgTopic`): authorship is the TOPIC LEAF — what
+ * the broker's ACL let that certificate write — and not the JSON the sender typed.
+ *
+ * The FLAT control topic (`_ctl`, where a receipt is also published for whoever is connected right
+ * now) has no sender to read, so it yields "" and every reader of this answer treats that as "this copy
+ * attests nothing", never as "the payload may speak for itself".
+ */
+export const nickFromAckTopic = (topic: string, room: string): string => {
+  const pre = `${controlTopic(room)}/`;
+  if (!topic.startsWith(pre)) return "";
+  const parts = topic.slice(pre.length).split("/");
+  // exactly <sender>/<message-id> — two levels, the shape `ackTopic` writes, and the sender in the SAME
+  // sanitised form it writes. A lane-admin OUTCOME is three levels (`laneadmin.ts:adminResultTopic`
+  // builds `_ctl/<nick>/admin/<id>`), so this refuses it rather than reading "admin" as a sender, and
+  // its payload is not an ack shape in any case (`isAck` answers false for kind "lane-admin-result").
+  const who = parts.length === 2 ? parts[0] : "";
+  return who && who === topicLeaf(who) ? who : "";
+};
+
+/**
  * The clear path for the per-sender board (AC3). A retained message is cleared by publishing an
  * EMPTY payload to that exact topic, and under shape (ii) only the writer of its own leaf can do
  * that — which is the grant working, not a limitation. So each lane tracks what IT pinned and ages

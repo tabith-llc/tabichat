@@ -52,6 +52,7 @@ import {
   controlTopic,
   isAck,
   msgId,
+  nickFromAckTopic,
   peerRecordWins,
   peerState,
   postLengthVerdict,
@@ -59,6 +60,7 @@ import {
   presenceTopic,
   presenceWild,
   roomPayload,
+  topicLeaf,
 } from "../extensions/tabichat/roommsg.ts";
 import * as S from "./sched.ts";
 
@@ -277,9 +279,27 @@ client.on("message", (topic, payload) => {
     return;
   }
   if (isAck(o) && inflight.has(o.id)) {
+    // AUTHORSHIP IS THE TOPIC LEAF, never the payload. `ackTopic`'s own note calls a receipt that does
+    // not carry its writer "the forgery-addressable topic this change exists to remove", and the seat
+    // already applies that rule to the two other shapes it reads (`index.ts`, `nickFromHistTopic` and
+    // `nickFromMsgTopic`: the leaf is "what the broker's ACL let that certificate write"). So: read the
+    // sender off the topic, and a payload that names anybody else is dropped and said out loud — the
+    // fire stays in flight, which is the truth, because nobody acknowledged it.
+    // The FLAT copy of a receipt (`index.ts` publishes `_ctl` and `_ctl/<nick>/<id>`) has no sender to
+    // read, so it attests nothing and the per-sender copy is the one that journals. For an honest lane
+    // the journalled row is unchanged: `sender` equals the `by` it would have taken from the payload.
+    const sender = nickFromAckTopic(topic, room);
+    if (!sender) return;
+    if (topicLeaf(o.by) !== sender) {
+      console.error(
+        `sched: ack dropped, authorship conflict: topic names "${sender}", payload by "${o.by}". ` +
+        `Nothing was journalled and the fire is still in flight.`,
+      );
+      return;
+    }
     const fired = inflight.get(o.id);
     inflight.delete(o.id);
-    const ack = ackPayload(o.id, o.by, schedNick, Date.now());
+    const ack = ackPayload(o.id, sender, schedNick, Date.now());
     ledgerAppend({
       utc: new Date(ack.ts).toISOString(),
       job: fired.job,
