@@ -40,10 +40,10 @@ export const ackAuthorFromTopic = (topic: string, room: string): string => {
  * itself, a payload that disagrees is refused LOUD rather than re-labelled, and a payload that says
  * nothing still gets the author the topic attests — with the gap said out loud.
  */
-export type AckAuthorVerdict =
-  | { ok: true; by: string; mismatch: false }
-  | { ok: true; by: string; mismatch: true; why: string }
-  | { ok: false; by: string; mismatch: true; why: string };
+// `why` on every arm, not only the refusing ones: reading a property that exists on one union arm
+// inside a narrowed branch is TS2339 under this tsconfig — the standing class the typecheck gate
+// already carries 33 of — and a new fix must not add a fingerprint to that list to get green.
+export type AckAuthorVerdict = { ok: boolean; by: string; mismatch: boolean; why: string };
 
 export const ackAuthorVerdict = (
   topic: string,
@@ -62,13 +62,8 @@ export const ackAuthorVerdict = (
       why: `topic "${topic}" names no sender leaf, so this copy attests no writer (payload named "${typed}")`,
     };
   if (!typed)
-    return {
-      ok: true,
-      by: leaf,
-      mismatch: true,
-      why: `no by in the payload; author taken from the topic ${topic}`,
-    };
-  if (typed === leaf) return { ok: true, by: leaf, mismatch: false };
+    return { ok: true, by: leaf, mismatch: true, why: `no by in the payload; author taken from the topic ${topic}` };
+  if (typed === leaf) return { ok: true, by: leaf, mismatch: false, why: "" };
   return {
     ok: false,
     by: leaf,

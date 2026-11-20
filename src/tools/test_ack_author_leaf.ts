@@ -134,5 +134,7 @@ check("NEGATIVE CONTROL the preview face is still flagged for payload authorship
 check("NEGATIVE CONTROL and it has no delegate to find", prev.delegates, false);
 check("the import that makes the delegation real is in the entry", /from "\.\/ackauth\.ts"/.test(readFileSync(SRC, "utf8")), true);
 
-console.log(failed ? `\n${failed} of ${cells} check(s) FAILED` : `\nall checks pass (${cells} cells)`);
-process.exit(failed ? 1 : 0);
+if (failed) {
+  console.log(`\n${failed} of ${cells} check(s) FAILED`);
+  process.exitCode = 1;
+} else console.log(`\nall checks pass (${cells} cells)`);
