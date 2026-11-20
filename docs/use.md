@@ -302,6 +302,16 @@ nothing guesses: every tool, client and one-shot refuses on start and names the
 config file it
 searched and the variable it wanted.
 
+**Run your own broker in a container?** The shape is
+`docs/broker/README.md`, section "Running the broker in a
+container": the loopback mapping, the pinned image, the
+throwaway PKI, and the teardown that stops **and** removes. For
+the fixture the tests use, the two commands are
+`sh src/tools/broker-fixture.sh up` and
+`… sh src/tools/broker-fixture.sh down` — they need docker
+usable by the account running them, and they open nothing
+beyond `127.0.0.1`.
+
 Settings — all optional: `MQTT_NICK` (default `bot` — must be unique
 per participant),
 `MQTT_TLS_CAFILE` / `MQTT_TLS_CERTFILE` / `MQTT_TLS_KEYFILE` — **paths**, never

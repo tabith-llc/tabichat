@@ -106,19 +106,200 @@ mean anything when it is dropped. The first version of that file proved the poin
 ended every client it handed back, so every publish went nowhere and **both** negative cells passed
 vacuously. The paired positives are what caught it.
 
-## Version pre-flight, and the limit of what this directory knows
+## Version pre-flight: three objects, three commands
 
-The live broker was re-read **read-only** on 2026-11-09 at the lead pen: `mosquitto
-2.1.2-0mosquitto1~trixie1`, via `ssh agent@colorado 'dpkg -s mosquitto | grep ^Version'` — a lane shell on
-the broker host exists today, and the older note here ("an ssh route from a lane box returns `Permission
-denied (publickey)` — no lane has a shell on the broker host") described a 2.0.21-era access, not this
-one. `use_subject_as_username` needs no special version, and the design note's
-2.0.12 floor for subject-to-username mapping is satisfied.
+Three different things get called "the mosquitto version". Naming one without saying which is how a page
+misinforms somebody, so each has its own line and its own command.
 
-The fixture runs mosquitto 2.1.2 in a container, and the fleet now runs 2.1.2 too, so the
-`per_listener_settings` deprecation notice for 3.0 reads the same on both faces — the fleet's older 2.0.21
-did not print it. Re-derive the
-version on the box before applying: `mosquitto -h | head -1`.
+**The package installed on the broker host.** Run there, as an account that has a shell there — a lane shell
+on this fleet's broker host exists today, which is what an older note in this file ("no lane has a shell on
+the broker host") got wrong; that sentence described the access of the 2.0.21 era:
+
+    dpkg -s mosquitto | grep ^Version        # re-read 2026-11-20: 2.1.2-0mosquitto1~trixie1
+
+**The binary inside the image the fixture starts.** The host's package tells you nothing about this, and on
+a box whose broker only ever runs in a container there is no host `mosquitto` to ask at all:
+
+    docker exec <container> mosquitto -h | head -1     # 2026-11-20, this image: mosquitto version 2.1.4
+
+**The daemon that is actually running, as any client sees it.** This is the only one of the three that
+answers about the process carrying your room, and it is a different object from `-h`: `mosquitto -h` prints
+a version and starts nothing, while `$SYS/broker/version` is published by a live daemon:
+
+    mosquitto_sub -h <broker> -p <port> <the tls options your posture needs> -t '$SYS/broker/version' -C 1
+
+Two limits, stated rather than left to be discovered. The fleet's *running* daemon was not re-read at this
+pen — the 2.1.2 above is the package, and a host that was upgraded without restarting its broker is exactly
+the case where those two numbers differ, so read the third command before you rely on it. And inside the
+fixture the `$SYS` route returns nothing to an authenticated client within 20 seconds, measured on the
+artifact's own bytes with the phase-1 ACL, while the same read answers at once against the image's default
+config — which is what closing "free `$SYS` reconnaissance" looks like from the inside. Use the `docker exec`
+form there.
+
+`use_subject_as_username` needs no special version, and the design note's 2.0.12 floor for
+subject-to-username mapping is satisfied on every face above.
+
+The image tag is a variable whose default floats. `src/tools/broker-fixture.sh` resolves
+`IMAGE="${TABICHAT_FIXTURE_IMAGE:-eclipse-mosquitto:2}"`, and `:2` is whatever upstream's current 2.x is on
+the day the image was pulled — so the earlier sentence in this file, "the fixture runs mosquitto 2.1.2", was
+a dated claim about registry state and is now wrong: the resolved build is 2.1.4. Pin the digest, or
+re-derive it the day you run:
+
+    docker image inspect --format '{{json .RepoDigests}}' eclipse-mosquitto:2
+    # 2026-11-20: ["eclipse-mosquitto@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"]
+
+What the faces agree on, in words the daemon prints itself. Booting this artifact's own rendered config on
+the 2.1.4 image logs two notices before it binds:
+
+    The 'per_listener_settings' option is now deprecated and will be removed in version 3.0. …
+    You are using the 'allow_anonymous' option with 'per_listener_settings true'. Please replace this
+    with 'listener_allow_anonymous'.
+
+The first is the deprecation this directory has carried since the 2.1.2 days, and it reads the same on both
+faces now — the 2.0.21-era broker did not print it. The second is newer than anything written here: on this
+image the `allow_anonymous false` that sits inside the listener draws its own replacement notice, and
+`listener_allow_anonymous` is the spelling that answers it. Renaming an option in a shipped artifact is not
+this documentation leg's act, so the artifact is unchanged and the notice is recorded instead — read your own
+build's `mosquitto.conf(5)` before 3.0, and read section "Running the broker in a container" below for the
+third boot message, the one about ACL file permissions.
+
+## Running the broker in a container
+
+Everything above assumes mosquitto arrived from a package manager. This section is for the other shape, which
+is what most of this repository's own proof runs on: the broker in a container, on loopback, with the
+artifact's bytes. Twelve points, each carrying the command that proves it; every measurement below was taken
+on 2026-11-20 from a run of `src/tools/broker-fixture.sh` against the image named above.
+
+The two commands, if all you want is the fixture:
+
+    TABICHAT_FIXTURE_OWNER=<a name for this run> sh src/tools/broker-fixture.sh up    # prints FIXTURE_* lines
+    … run your cells …
+    TABICHAT_FIXTURE_OWNER=<the same name>        sh src/tools/broker-fixture.sh down  # stops AND removes
+
+**1 — Pin the image, or the version you write down is somebody else's pull date.** A tag that floats a major
+makes every number in your notes rot on its own.
+
+    TABICHAT_FIXTURE_IMAGE=eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4 \
+      sh src/tools/broker-fixture.sh up
+
+**2 — Having docker installed is not having permission to use it.** Membership of the `docker` group is the
+privilege, and it is root-equivalent on the host: anyone who can talk to the daemon can mount any path into a
+container and read whatever the daemon's user can reach. Grant it as a decision you mean to make, in the same
+breath as the command, and never as a side effect of a test script.
+
+The half a customer hits first is that a group change does not reach a process that started before it:
+
+    id                    # uid…groups… — no docker, even though the grant has landed
+    sg docker -c 'id'     # gid=111(docker) … — the same account, the membership applied for this one run
+
+`sg docker -c '<the whole invocation>'` is the route that needs no logout, and it is what every command in
+this section is wrapped in. Without it, `docker version` prints a complete Client block and then a socket
+permission error at rc 1, which reads like a broken install when the install is fine.
+
+**3 — Pre-pull, or nothing starts and the reason is easy to misread.** The fixture gates twice, in this order:
+`command -v docker`, then `docker image inspect "$IMAGE"`, exiting 127 at either. Check the second yourself:
+
+    docker image inspect eclipse-mosquitto:2 >/dev/null || docker pull eclipse-mosquitto:2
+
+On an air-gapped host the pull is not available and must not be assumed: carry the image in and load it —
+`docker save` on a connected machine, `docker load` on the one that is not, the same shape as any other
+offline package route. Note the cheap wrong answer: with docker installed but the image absent **and** the
+group missing from your login, the run stops at the image gate and says `image eclipse-mosquitto:2 absent`.
+That is true of a daemon you cannot actually reach, so rc 127 names the second problem while the first is the
+one to fix. Point 2 answers it.
+
+**4 — Teardown is stop AND remove, not one or the other.** A container that is stopped and not removed keeps
+its name, and a name that is kept is what makes the next run fail before it starts:
+
+    docker ps -a --filter name=^/tabichat-fixture- --format '{{.Names}} {{.Status}}'
+
+Measured on this daemon: a run left an `Exited (1)` record in `docker ps -a`, and reusing the name returned
+"Conflict. The container name "/…" is already in use by container "…". You have to remove (or rename) that
+container to be able to reuse that name." — an error that names a container the operator can no longer see,
+because `docker ps` does not list it. `--rm` is not the answer on its own either: measured in the same
+session, a `--rm` container that was stopped cleanly was removed by the daemon, so `--rm` covers the case it
+is written for and nothing else — a container started without it, or one whose daemon was restarted under it,
+still holds the name. The fixture therefore calls `docker stop` and then `docker rm -f`, because it cannot
+know how its predecessor was started.
+
+**5 — Before any destructive docker act, check what the container IS, not what it is called.** A name match is
+not identity. The shipped script refuses twice: it will not clear a predecessor container whose name does not
+start with its own prefix, and it will not stop one whose name fits but whose image is not the fixture image,
+printing `REFUSING to stop '<name>' — image '<other>' is not the fixture image '<image>'; record left in
+place` and leaving the other run alone. Copy that discipline into any script you write:
+
+    docker inspect -f '{{.Config.Image}}' <name>        # ask the daemon, then decide
+
+Never `docker rm -f` a container because its name looks like yours, and never kill a fixture you found rather
+than started: an owner-scoped record (`TABICHAT_FIXTURE_OWNER`, one state file per owner) is what keeps two
+seats' teardowns from stopping each other's brokers.
+
+**6 — The loopback binding is a safety property, not a convenience.** The shipped `docker run` line publishes
+`-p 127.0.0.1:$PORT:8883` and nothing else, and the artifact config carries mTLS on 8883 with **no 1883
+listener at all**. Keep the address part of the mapping when you port this. The instrument is one command, and
+it shows both halves of the difference:
+
+    docker port <container>
+    # the shipped shape:            8883/tcp -> 127.0.0.1:46141     (and `ss -ltn` agrees: 127.0.0.1:46141)
+    # the same command, the mapping written without 127.0.0.1:
+    #                               1883/tcp -> 0.0.0.0:18884
+    #                               1883/tcp -> [::]:18884
+
+That second form is an MQTT listener on every address of the host, on both protocol families. It is the one
+mistake in this list that a customer can make while believing they have done nothing different, because the
+container starts either way.
+
+**7 — A config error inside a container is an exited container, not an error on your terminal.** Start it
+detached and the shell says nothing; the answer is in the daemon's log for that container:
+
+    docker run -d --name <name> -v <dir>:/fixture:ro <image> mosquitto -c /fixture/config/bad.conf
+    docker ps -a --filter name=^/<name> --format '{{.Status}}'      # Exited (1) …
+    docker logs <name>                                              # 1795205759: Error: Unsupported tls_version "tls1.3".
+
+Two of the load errors in `tabichat.conf`'s header are of this class and both still fire on the 2.1.4 image:
+`tls_version tls1.3` (the spelling is `tlsv1.3`) and an indented comment inside a `listener` block (`Unknown
+configuration variable '#'` — every comment in that file sits at column 0 for this reason).
+
+**8 — Identity comes from the certificate subject, in mosquitto's own RDN order.** With
+`use_subject_as_username true` the username becomes the **entire** subject DN, not the CN. Measured: a
+`/CN=<nick>` subject arrives as `CN=<nick>`, while `/CN=<nick>/O=<org>` arrives as `O=<org>,CN=<nick>` — the
+second RDN moves to the front. So an ACL `user` line is only predictable when the subject is a single
+`CN=<nick>` RDN, which is what `mint-tabichat-pki.sh` produces; a leaf minted by anything else — including a
+container-side minter that adds an `O=` — silently matches no ACL rule, and "matches no rule" here means
+refused writes, not a broken connection.
+
+**9 — Mounting your own config changes paths, and only paths.** The fixture substitutes three things into the
+artifact and touches nothing else: the server cert, key and CA paths to their `/fixture/...` container views,
+`acl_file` to the container's copy, and the room name. That is the whole list, and it is why a green fixture is
+evidence about the artifact rather than about a hand-copied config. The failure mode of getting this wrong is
+quoted in the script's own header: a HOST path left in the container's config gives `Unable to open acl_file`
+for a file that exists on the host and is world-readable, because inside the container it is neither. If you
+mount a config of your own, re-run the enumerate-and-diff step above before you reload, and remember that what
+this repository proves is the shipped artifact.
+
+**10 — The PKI in a container run is throwaway: two days, minted per run, never the fleet CA.** See
+`docs/tls-operations.md`, section 8, for the mint and re-mint commands and the clock-skew case (a laptop that
+sleeps across a boundary reports a certificate that is not yet valid or has expired, and the answer is to
+re-mint, not to widen the life).
+
+**11 — The ACL phase and the client's write shape move in the same step, or seats go quiet without an error.**
+`MQTT_SENDER_TOPIC=1` pairs with the phase-2 ACL (`acl-generated.conf`); the flat write pairs with phase 1
+(`acl-phase1.conf`). Set one without the other and a QoS 0 publish that the ACL does not grant is dropped with
+no denial in the log, so seats look connected, publish into a void, and report `unconfirmed`. The order and the
+mixed-fleet table are in "The order that does not strand a lane" and the cutover table below it.
+
+**12 — Read the boot log of the image you actually run; it says things the older build did not.** Beyond the
+two deprecation notices above, this boot line is new and it is about a file mode:
+
+    Warning: File /fixture/config/acl.conf has world readable permissions. Future versions will refuse to
+    load this file. To fix this, use `chmod 0700 /fixture/config/acl.conf`.
+
+The fixture has to open its tree so the daemon's dropped user can traverse it, and that leaves the ACL file
+readable by everyone, which is precisely what a later build will refuse to load. Nothing is broken today and
+the warning is the notice, so the forward-compatible move is yours to make on your own host: keep the ACL file
+readable only by the owner and the daemon's group, and re-check this line when you change images. A customer
+running a broker of their own, where nothing has to be opened for a throwaway container, should simply not land
+an ACL file world-readable in the first place.
 
 ## Before an ACL file moves — enumerate, print, diff (a requirement, not advice)
 

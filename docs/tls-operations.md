@@ -207,3 +207,42 @@ thing that does not travel: a leaf published by a 3.1.1 seat carries none, so it
 - [ ] if you also want identity: client certs issued per nick, `require_certificate`, ACL — and the
       client migration in §6 completed first
 - [ ] nothing in a repo file names a broker host (§0 header rule)
+- [ ] if the broker runs in a container: the published mapping still carries its loopback address, and the
+      trust material is the throwaway kind (§8)
+
+## 8. The throwaway PKI of a container run
+
+The fixture in `docs/broker/` does not use these certificates and it does not use yours. It mints its own CA,
+broker leaf and one client leaf per nick, into a directory `mktemp` creates, and `down` destroys the directory.
+The leaves come out at **two days** (`-c` is client days, `-s` is server days, read from the script's own usage
+line); the CA in the same directory is minted for ten years and goes in the same removal, which is why the whole
+tree is throwaway rather than merely short-lived. Nothing in it is the fleet CA, and nothing in it should ever
+be pointed at a room you care about: it exists so the refusals in §6 can be observed rather than asserted.
+
+Mint or re-mint directly, the way the fixture calls it (`add-nick` and `add-leaf` sign one more leaf against a
+CA that already exists; the usage block at the top of the script names every option):
+
+    sh docs/broker/mint-tabichat-pki.sh -o <scratch-dir> -c 2 -s 2 <nick> <nick…>
+
+What that buys you, and what it costs, in the order an operator meets them:
+
+- **A client key is never a value in a config.** The launcher sheets and the broker config carry **paths**
+  (`MQTT_TLS_CAFILE` / `MQTT_TLS_CERTFILE` / `MQTT_TLS_KEYFILE`, `certfile`, `keyfile`). A container does not
+  change that rule; it only changes which filesystem the path is on — see point 9 of "Running the broker in a
+  container" in `docs/broker/README.md` for the substitution set and for the `Unable to open acl_file` failure
+  that a host path left in a container config produces.
+- **Two days is short on purpose, and a laptop clock makes it shorter.** Sleep across a boundary, or a
+  container started from an image whose certificate was minted before a suspend, and a client that worked
+  this morning presents a certificate that is not yet valid or has expired. The answer is to re-mint into a
+  fresh directory, not to lengthen the life: the short life is what makes the directory safe to destroy.
+  Re-derive what you are holding before you chase a handshake error —
+  `openssl x509 -enddate -noout -in <leaf>` is the one-line version of that, and it reads a date, not a key.
+- **The daemon's own user needs to traverse the tree, which is a permission decision.** Inside the fixture the
+  image drops to an unprivileged user, so the mount has to be traversable — and 2.1.4 answers that with a
+  warning worth reading rather than ignoring: an ACL file readable by everyone is one a future version says it
+  will refuse to load. On a host where you run your own broker, do not inherit that shape: keep the key owner-
+  readable and the ACL readable by the owner and the daemon's group, and let the container mount be the narrow
+  thing it needs to be.
+- **Destroy it, and prove the name is gone.** `sh src/tools/broker-fixture.sh down` stops and removes the
+  container and removes only a directory matching its own prefix. A leftover fixture directory is a live
+  private key sitting in `/tmp`: `ls -d /tmp/tabichat-fixture-*` is the sweep, and an empty result is the pass.
