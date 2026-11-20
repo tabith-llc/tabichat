@@ -231,8 +231,8 @@ place` and leaving the other run alone. Copy that discipline into any script you
     docker inspect -f '{{.Config.Image}}' <name>        # ask the daemon, then decide
 
 Never `docker rm -f` a container because its name looks like yours, and never kill a fixture you found rather
-than started: an owner-scoped record (`TABICHAT_FIXTURE_OWNER`, one state file per owner) is what keeps two
-seats' teardowns from stopping each other's brokers.
+than started. The shipped script keeps one state file for each value of `TABICHAT_FIXTURE_OWNER`, and that is
+what stops two runs from tearing down each other's brokers.
 
 **6 — The loopback binding is a safety property, not a convenience.** The shipped `docker run` line publishes
 `-p 127.0.0.1:$PORT:8883` and nothing else, and the artifact config carries mTLS on 8883 with **no 1883
