@@ -12,6 +12,8 @@ import {
   ackKey,
   ackPayload,
   ackTopic,
+  nickFromAckTopic,
+  topicLeaf,
   ageLabel,
   authorVerdict,
   bootTag,
@@ -645,6 +647,33 @@ check("and neither does a single-level wildcard nick", ackTopic("tabith", "+", "
 check("dotdot is stripped, not treated as traversal (the broker's grant is the boundary, not this)",
   ackTopic("tabith", "../../lane3", "x"), "chat/tabith/_ctl/lane3/x");
 check("a nick with spaces collapses to a single leaf", ackTopic("tabith", "a b/c", "x"), "chat/tabith/_ctl/a_b_c/x");
+
+// ONE LEAF GRAMMAR, BOTH DIRECTIONS (leg 1766, F-1765-a). `ackTopic` writes the sender level and
+// `nickFromAckTopic` reads it back, and the reader honours only `topicLeaf`'s set. Before this pair
+// shared a grammar the writer used `sanitizeAckId` alone, so a nick carrying `.` `:` `~` `=` `@` wrote a
+// leaf the reader answered "" for — an honest receipt journalled NOTHING, silently, and the fire was
+// never settled. These cells hold the invariant over the shapes that broke AND the collapses the shipped
+// cells above already pin, so a future edit cannot re-widen one side alone.
+const ACK_NICK_SHAPES = [
+  "lane11", "lead-agent", "scheduler", "a b/c", "a/#", "../../lane3",        // the shapes pinned above
+  "a.b", "a:b", "a~b", "CN=lead-agent", "a@b", "a,b", "[lane]",              // what used to vanish
+];
+const ackLeaves = ACK_NICK_SHAPES.map((n) => {
+  const t = ackTopic("tabith", n, "x");
+  const back = t ? nickFromAckTopic(t, "tabith") : "";
+  return { n, topic: t, back };
+});
+check("every ack topic the writer builds names a sender the reader can honour (never write-wide/read-narrow)",
+  ackLeaves.filter((r) => r.topic !== "" && r.back === ""), []);
+check("…and the reader's answer is exactly the leaf the writer put in the topic, for every shape",
+  ackLeaves.filter((r) => r.topic !== "" && r.back !== topicLeaf(r.topic.split("/").slice(-2)[0])), []);
+check("so a nick that used to be un-readable now round-trips inside the room's grammar",
+  ["a.b", "a:b", "a~b", "CN=lead-agent"].map((n) => nickFromAckTopic(ackTopic("tabith", n, "x"), "tabith")),
+  ["ab", "ab", "ab", "CNlead-agent"]);
+check("POSITIVE CONTROL the sweep is not vacuous: a hand-written wide leaf is still refused, which is the reader's job",
+  nickFromAckTopic("chat/tabith/_ctl/a.b/x", "tabith"), "");
+check("and a nick that sanitises to nothing writes NO topic at all, so no receipt can hide in an empty level",
+  ACK_NICK_SHAPES.filter((n) => ackTopic("tabith", n, "x") === ""), []);
 check("ackKey pairs message and lane", ackKey({ id: "lead-agent-17", by: "lane3" }), "lead-agent-17|lane3");
 
 const flat = A("lead-agent-17", "lane3", "lead-agent", 1000);

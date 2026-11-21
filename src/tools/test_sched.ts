@@ -38,6 +38,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ackTopic, nickFromAckTopic, topicLeaf } from "../extensions/tabichat/roommsg.ts";
 import * as S from "./sched.ts";
 
 let failed = 0;
@@ -358,6 +359,71 @@ check("THIS GATE IS REGISTERED, or it is a check nobody runs (the census is the 
   /GATES\+=\((?:[^\n]*\s)?test_sched\.ts(?:\s[^\n]*)?\)/.test(deploy), true);
 check("POSITIVE CONTROL for the registration grep: the same predicate sees a gate that is not there",
   /GATES\+=\((?:[^\n]*\s)?test_a_gate_that_does_not_exist\.ts(?:\s[^\n]*)?\)/.test(deploy), false);
+
+// ─── 8. THE ACK SENDER: the topic leaf is the author, never the payload (leg 1762) ──────────────
+// A seat publishes a receipt TWICE (`index.ts`: the flat `_ctl` copy, and a retained copy pinned under
+// `_ctl/<sender>/<id>`). The scheduler took `by` out of the JSON, so a lane could write its OWN leaf,
+// name anybody it liked in the payload, and have the fire ledger say that lane received it — while the
+// fire itself was cleared, so the reminder silently stopped being awaited. `ackTopic` already calls a
+// receipt that does not carry its writer "the forgery-addressable topic this change exists to remove",
+// and the seat already reads authorship off the leaf for the two shapes beside it (`nickFromHistTopic`,
+// `nickFromMsgTopic`: "the leaf is chosen by the ACL the certificate authenticated, not by the JSON the
+// sender typed"). These cells pin the reader half of `ackTopic` and the daemon's use of it, in that
+// shape. The physical half — a forged receipt dropped on a live broker, an honest one journalled
+// byte-identically to the old row — is the leg's fixture run, and it is recorded in the report.
+const AROOM = "fixture";
+check("nickFromAckTopic answers with the writer the leaf names",
+  nickFromAckTopic(`chat/${AROOM}/_ctl/lead-agent/m-1`, AROOM), "lead-agent");
+check("…and it round-trips with the minter whose output it reads",
+  nickFromAckTopic(ackTopic(AROOM, "tlstest-a", "scheduler-1-abcdef"), AROOM), topicLeaf("tlstest-a"));
+check("NEGATIVE the FLAT control topic attests no sender, so that copy of a receipt journals nothing",
+  nickFromAckTopic(`chat/${AROOM}/_ctl`, AROOM), "");
+check("NEGATIVE a lane-admin outcome is three levels deep, and its \"admin\" level is not read as a writer",
+  nickFromAckTopic(`chat/${AROOM}/_ctl/tlstest-a/admin/m-1`, AROOM), "");
+check("NEGATIVE a subscription filter is not a receipt, and neither is an empty leaf or another room's topic",
+  [nickFromAckTopic(`chat/${AROOM}/_ctl/+`, AROOM),
+   nickFromAckTopic(`chat/${AROOM}/_ctl//m-1`, AROOM),
+   nickFromAckTopic(`chat/other/_ctl/lane-a/m-1`, AROOM)], ["", "", ""]);
+check("NEGATIVE a leaf that is not the sanitised form `ackTopic` could have written is nobody's receipt",
+  nickFromAckTopic(`chat/${AROOM}/_ctl/CN=lead-agent/m-1`, AROOM), "");
+
+const senderAt = tool.indexOf("const sender = nickFromAckTopic(topic, room);");
+const noLeafAt = tool.indexOf("if (!sender) {");
+const retAfterNoLeaf = tool.indexOf("return;", noLeafAt);
+const conflictAt = tool.indexOf("authorship conflict");
+const clearAt = tool.indexOf("inflight.delete(o.id)");
+const ackedAt = tool.indexOf('outcome: "acked"');
+check("the daemon reads the sender off the TOPIC and puts THAT in the ledger, not the payload's word",
+  [senderAt > -1, /ackPayload\(o\.id, sender, schedNick/.test(tool), /ackPayload\(o\.id, o\.by/.test(tool)],
+  [true, true, false]);
+check("POSITIVE CONTROL these greps read a real file: the same predicates see the shape they are aimed at",
+  [tool.includes("nickFromAckTopic"), tool.includes("schedNick")], [true, true]);
+check("a receipt with no sender leaf returns BEFORE the ledger write and BEFORE the in-flight clear",
+  [noLeafAt > senderAt, retAfterNoLeaf > noLeafAt, retAfterNoLeaf < clearAt, retAfterNoLeaf < ackedAt],
+  [true, true, true, true]);
+check("a payload that disagrees with its leaf is refused, NAMED out loud, and cannot settle the fire",
+  [conflictAt > noLeafAt, conflictAt < clearAt, /return;\s*\}\s*const fired = inflight\.get\(o\.id\);/.test(tool)],
+  [true, true, true]);
+check("the refusal says both names, so the reader can tell a forgery from a typo",
+  /topic names "\$\{sender\}", payload by "\$\{o\.by\}"/.test(tool), true);
+
+// Leg 1766 (F-1765-a): the writer used to be wider than the reader, so a receipt from a nick carrying
+// `.` `:` `~` `=` wrote a leaf nobody read back — and the daemon said NOTHING about it. The grammar is
+// shared now (`ackTopic` composes `topicLeaf` over `sanitizeAckId` for the sender level), and the one
+// silence that remains is the FLAT copy every honest ack carries (`index.ts` publishes it beside the
+// pinned one), which is a duplicate rather than a miss. So the daemon distinguishes them by level count:
+// two levels and unreadable is said out loud; the flat copy and the three-level lane-admin outcome are not.
+check("an unreadable SENDER LEAF is refused LOUDLY — two levels under the control topic",
+  [/levels\.length === 2/.test(tool), /is not a sender leaf the room's grammar writes/.test(tool)], [true, true]);
+check("…and the line names the leaf it could not read, so an operator can see WHICH peer is wide",
+  tool.includes('receipt not journalled: "${levels[0]}"'), true);
+check("POSITIVE CONTROL that grep: the same shape with a different index does not match",
+  tool.includes('receipt not journalled: "${levels[9]}"'), false);
+check("the FLAT copy stays quiet (it is every honest ack's duplicate, not a miss), and it returns before the loud arm",
+  [tool.indexOf("const under = topic.startsWith(") > tool.indexOf("const sender = nickFromAckTopic"),
+   tool.indexOf("levels.length === 2") > tool.indexOf("const under =")], [true, true]);
+check("no path in the ack arm can journal without a sender the topic named — the payload's word is never used",
+  [/ackPayload\(o\.id, sender,/.test(tool), /, o\.by,/.test(tool)], [true, false]);
 
 console.log();
 if (failed) {
