@@ -1,5 +1,5 @@
-# tabichat scheduler — example schedule. Copy it where you want it tracked, then point
-# TABICHAT_SCHED_FILE at your copy and run `bun src/tools/sched.mjs --check` to have it refused or
+# tabichat dispatch — example schedule. Copy it where you want it tracked, then point
+# TABICHAT_DISPATCH_FILE at your copy and run `bun src/extensions/tabichat-dispatch/dispatch.mjs --check` to have it refused or
 # accepted with every next fire printed in UTC.
 #
 # Columns: min hour dom mon dow type [missed] to <options> text
