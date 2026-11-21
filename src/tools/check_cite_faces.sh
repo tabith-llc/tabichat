@@ -22,7 +22,8 @@
 #
 # WHAT IT JUDGES. A hex TOKEN of 7-40 characters that sits whole between non-alphanumeric text — a bare
 # sha in prose, in a table cell, or inside a code span — plus dotted versions with or without a prefix
-# (`0.1.1`, `pub-0.1.0`). TOKEN, not hex-run: the inside of a word is not a pointer, so `succeeded` is
+# (`0.1.1`, `pub-0.1.0`) and, since O1427, a TWO-part dotted name that equals a tag in this clone whole
+# (`2.0`). TOKEN, not hex-run: the inside of a word is not a pointer, so `succeeded` is
 # prose while `91ee4b33` is a cite. Two prefixes are recognised because writers use them for pointers and
 # the boundary rule alone would hide them: `0x…` (the run is not hex, `x` sits in front of it) is read
 # after the prefix, and `sha-…` / `sha256-…` need no special case because `-` is already a boundary. A
@@ -142,10 +143,20 @@ fi
 # never judged as a pointer: that is a count, a date, or a millisecond timestamp, and the cost is a sha
 # whose first seven characters happen to hold no letter at all, which is named here as the limit.
 # Pass 2: dotted version names of three parts, with or without a prefix (`0.1.1`, `pub-0.1.0`,
-# `0.1.2-rc1`), anywhere in the text. Two-part numbers (`BUSL-1.1`, `3.12`) are not release names here.
+# `0.1.2-rc1`), anywhere in the text. TWO-part numbers join on one condition only: the WHOLE TOKEN equals a
+# tag this clone carries. That is the owner's scheme (O1427 sets the next number at `2.0`) meeting a rule
+# that is finite rather than clever — the live `git tag -l` list is the allow-list, so `BUSL-1.1`, `3.12`
+# and `mosquitto 2.1` are not release names because no such tag exists, and a token is compared whole, so
+# `BUSL-1.1` stays prose even on a day someone tags `1.1`. That collision is settled by the boundary and
+# not by a guess about the sentence; src/tools/test_cite_faces.sh runs both halves, including the tagged-`1.1`
+# case.
 hex=$(tr 'A-F' 'a-f' < "$tmp" | tr -c 'a-z0-9' '\n' | sed -e 's/^0x//' | grep -Ex '[0-9a-f]{7,40}' | grep -E '[a-f]' || true)
 ver=$(grep -Eo '(pub-)?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?' "$tmp" || true)
-cites=$(printf '%s\n%s\n' "$hex" "$ver" | sed '/^$/d' | sort -u)
+live=$(git -C "$REPO" tag -l || true)
+two=$(tr -c 'A-Za-z0-9.-' '\n' < "$tmp" | grep -Ex '[vV]?[0-9]+\.[0-9]+' | while read -r t; do
+        [ -n "$t" ] && printf '%s\n' "$live" | grep -Fxq "$t" && printf '%s\n' "$t"
+    done || true)
+cites=$(printf '%s\n%s\n%s\n' "$hex" "$ver" "$two" | sed '/^$/d' | sort -u)
 if [ -z "$cites" ]; then
     printf 'cite-faces: 0 cites in the text read — no pointer was asked to prove anything.\n'
     exit 0

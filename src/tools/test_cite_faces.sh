@@ -118,6 +118,37 @@ contains "$OUT" "cite(s) read" "so the limit is about the boundary, not about th
 judge "the run succeeded and the gate printed all checks"
 check "LIMIT guard: prose that contains a wholly-hex substring is still not a cite (rc=0)" "$RC" "0"
 
+printf '\n== the two-component release pointer (O1427: the number is `2.0`) ==\n'
+# A three-part tag is already read by the regex above; `9.9.9` exists in this scratch face. A TWO-part name
+# enters only through the live tag list, so the allow-list and the boundary each get a cell of their own.
+git -C "$SCR" tag 7.7
+# THE COLLISION FACE IS SET UP FIRST, not last: `1.1` is tagged here, and `1.1` is also the tail of the
+# licence string this box carries. So the BUSL/3.12/2.1 cell below is judged against a live tag that a
+# substring reader would have matched, and it can only pass while the rule is whole-token equality.
+git -C "$SCR" tag 1.1
+judge "the note cites 7.7 as the release it shipped on"
+check "a two-part token equal to a live tag is read as a cite (rc=0)" "$RC" "0"
+contains "$OUT" "cite(s) read" "and it is counted, not skipped"
+contains "$OUT" "7.7" "and the tag name is the thing printed"
+judge "the note cites 8.8, a release this clone has never tagged"
+check "a two-part token naming no tag is not a cite (rc=0)" "$RC" "0"
+lacks "$OUT" "cite(s) read" "so a number that is not a release name stays prose"
+judge "licensed under BUSL-1.1 for python 3.12 and mosquitto 2.1"
+check "BUSL-1.1, 3.12 and 2.1 are not cites even with 1.1 tagged (rc=0)" "$RC" "0"
+lacks "$OUT" "cite(s) read" "and the count line never prints"
+# The behavior this leg chose, said rather than left to a coin toss: the WHOLE TOKEN decides, so a bare
+# `1.1` is a cite while `BUSL-1.1` is not, and neither last-wins nor first-wins over names is involved.
+judge "the broker page names mosquitto 1.1 and the licence names BUSL-1.1"
+check "THE COLLISION: the bare token equal to a live tag is read, the longer one is not (rc=0)" "$RC" "0"
+contains "$OUT" "1 cite(s) read" "and exactly one token was asked"
+contains "$OUT" "| TAG" "and it resolved as the tag it names"
+lacks "$OUT" "BUSL-1.1" "and the licence string was never read as a release name"
+# Symmetry the widening must keep: a three-part number that names no tag is still INFORMS-only, never a
+# refusal, so the two-part arm cannot turn prose red.
+judge "the run was validated on mosquitto 2.0.14 and python 3.12.9"
+check "a three-part foreign number that names no tag still informs only (rc=0)" "$RC" "0"
+contains "$OUT" "informs only" "and it says so rather than refusing"
+
 printf '\n== the states that report instead of refusing (unchanged by this leg) ==\n'
 EMPTY="$TMP/no-commits"; mkdir -p "$EMPTY"; git init -q "$EMPTY"
 OUT=$(printf 'cceeded\n' | CITE_REPO="$EMPTY" sh "$CHK" - 2>&1); RC=$?

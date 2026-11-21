@@ -44,8 +44,10 @@ air-gapped install.
 import json
 import os
 import re
+import shutil
 import subprocess  # nosec B404 — reading a tag's timestamp is the same seam as check_release_record.sh
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -59,7 +61,19 @@ SITE_SOURCE_DEFAULT = None
 PLATE = "src/extensions/tabichat/package.json"
 README = "README.md"
 
-VERSION = re.compile(r"\b[vV]?(\d+\.\d+\.\d+(?:[-.]?(?:alpha|beta|rc|dev)\d*)?)\b")
+# Two shapes, because the owner's number for tabichat is now `2.0` (O1427) and the old reading was three
+# components by hardcoded dot-count. A THREE-component number is still a version wherever it appears, which
+# is how this file has always read one. A TWO-component number is a version only where a claim word put it
+# there — `python 3.12`, `mosquitto 2.1` and `BUSL-1.1` are every bit as dotted as a release record, so
+# widening the bare form would have made each of them a version claim and grown the false-positive surface
+# this leg was told not to grow. The lookahead is what stops `Version 0.1.4` being read as `0.1`.
+VERSION = re.compile(
+    r"\b[vV]?(?P<three>\d+\.\d+\.\d+(?:[-.]?(?:alpha|beta|rc|dev)\d*)?)\b"
+    r"|\b(?:[vV]ersion|releas\w*)[ :=]+[vV]?(?P<two>\d+\.\d+(?!\.\d)(?:[-.]?(?:alpha|beta|rc|dev)\d*)?)\b"
+)
+# A TAG NAME carries no sentence around it, so the claim word has nowhere to sit: a bare name in either
+# shape is the release record. `fullmatch`, so a decorated name (`2.0+build2`) is not read as one.
+RELEASE_NAME = re.compile(r"[vV]?\d+\.\d+(\.\d+)?([-.]?(?:alpha|beta|rc|dev)\d*)?")
 UTC_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 CLAIM_WORD = re.compile(r"\b(version|releas\w*)\b", re.IGNORECASE)
 
@@ -129,9 +143,59 @@ def declared_version(root=REPO):
     if not out:
         return None
     for name in out.splitlines():
-        if VERSION.fullmatch(name.strip() if name.strip() else name) or VERSION.search(name):
+        if RELEASE_NAME.fullmatch(name.strip()):
             return name.strip()
     return None
+
+
+def tag_fixture(names):
+    """A throwaway repository carrying ONLY the tag names listed, so the newest-first rule can be judged
+    against numbers this clone will not hold until the owner cuts them.
+
+    Lightweight tags on one blob object: no commit, no identity, no ref fetch. A fixture that cannot be
+    built answers None and the cells beside it go red rather than quiet; every root built here is deleted
+    by release_fixtures() at the end of the section, so nothing outlives the run.
+    """
+    root = tempfile.mkdtemp(prefix="release-line-fixture.")
+    try:
+        with open(os.path.join(root, "f"), "w", encoding="utf-8") as fh:
+            fh.write("fixture\n")
+        if git("-C", root, "init", "-q") is None:
+            return None
+        blob = git("-C", root, "hash-object", "-w", "f")
+        if not blob:
+            return None
+        for name in names:
+            if git("-C", root, "tag", name, blob) is None:
+                return None
+    except OSError:
+        return None
+    FIXTURES.append(root)
+    return root
+
+
+FIXTURES = []
+
+
+def plate_fixture(version):
+    """A tree whose manifest declares `version`, so the plate reader can be judged at either shape
+    instead of at one value that stops being true the day the number moves."""
+    root = tempfile.mkdtemp(prefix="release-line-plate.")
+    try:
+        plate_dir = os.path.join(root, os.path.dirname(PLATE))
+        os.makedirs(plate_dir, exist_ok=True)
+        with open(os.path.join(root, PLATE), "w", encoding="utf-8") as fh:
+            json.dump({"name": "tabichat", "version": version}, fh)
+    except OSError:
+        return None
+    FIXTURES.append(root)
+    return root
+
+
+def release_fixtures():
+    for root in FIXTURES:
+        shutil.rmtree(root, ignore_errors=True)
+    del FIXTURES[:]
 
 
 def utc_date(iso):
@@ -204,7 +268,7 @@ def facts(text):
         value = iso.group(1)
     else:
         value = iso_of_prose(text)
-    return (version.group(1) if version else None, value)
+    return ((version.group("three") or version.group("two")) if version else None, value)
 
 
 def visible_text(html):
@@ -327,8 +391,19 @@ check("a historical number with no claim word is prose, not a claim",
       site_claims("<p>Validated on 0.1.0alpha16, 2026-09-30.</p>"), [])
 check("utc_date moves a local evening into the next UTC day", utc_date("2026-11-16T20:30:00-07:00"), "2026-11-17")
 check("utc_date leaves a UTC timestamp on its own day", utc_date("2026-11-17T02:30:00+00:00"), "2026-11-17")
-check("the newest release tag, not the plate, is the denominator", declared_version(), "0.1.4")
-check("and the plate is still read, so the lag stays visible", plate_version(), "0.1.3")
+# The two cells below used to carry the scheme as a literal — `0.1.4` for the newest tag, `0.1.3` for the
+# plate — so the day the number moves each of them turns red on a face that is correct, which is what the
+# `2.0` experiment printed. The judgment is the SAME (newest tag wins, and the plate is read as its own
+# value rather than being the denominator); it is now taken against a fixture that carries both shapes, so
+# it cannot go stale by being right. The real tree's own pair is still printed, below.
+fx = tag_fixture(["0.1.4", "2.0", "2.1", "2.10"])
+check("the newest release tag, of either shape, is the denominator",
+      [declared_version(fx) if fx else None, git("-C", fx, "tag", "-l", "--sort=-v:refname") if fx else None],
+      ["2.10", "2.10\n2.1\n2.0\n0.1.4"])
+check("and a two-component tag outranks a three-component one below it",
+      declared_version(tag_fixture(["0.1.4", "2.0"])), "2.0")
+check("the plate is read as its own value, not as the denominator", plate_version(plate_fixture("2.0")), "2.0")
+check("and a two-component plate is read whole, not as 2", plate_version(plate_fixture("2.10")), "2.10")
 
 naive_refused = False
 try:
@@ -343,6 +418,47 @@ try:
 except KeyError:
     plate_missing = True
 check("a manifest that stops declaring raises, it never answers None", plate_missing, True)
+release_fixtures()
+
+# --------------------------------------------------------------------------- the two-component scheme
+# O1427 sets tabichat's next number at `2.0`. These cells carry the scheme move, and each one has the pair
+# §2 asks for: a compliant two-component face reads green, and a foreign two-component number in a
+# claim-adjacent position is STILL refused. Nothing here is an add-on that could be mistaken for coverage:
+# the strings named as negatives are the three this box actually carries in its own license headers.
+
+TWO = "2.0"
+TWO_DAY = "2026-11-21"
+
+accepts("a two-component README line is green on the README half",
+        readme_problems(TWO, f"Current release: {TWO}, released {TWO_DAY}", TWO_DAY))
+accepts("a two-component site claim is green on the site half",
+        site_problems(TWO, [f"Version {TWO} released November 21, 2026"], TWO_DAY))
+accepts("and the prefixed spelling is green on the README half too",
+        readme_problems(TWO, f"Current release: v{TWO} ({TWO_DAY})", TWO_DAY))
+check("a two-component claim reads as one claim, with its date",
+      facts("Current release: 2.0, released 2026-11-21"), ("2.0", "2026-11-21"))
+
+refuses("BUSL-1.1 in the top line is not a version",
+        readme_problems(TWO, "Licensed under BUSL-1.1, released 2026-11-21", TWO_DAY), "states no version")
+refuses("python 3.12 in the top line is not a version",
+        readme_problems(TWO, "Runs on python 3.12, released 2026-11-21", TWO_DAY), "states no version")
+refuses("mosquitto 2.1 in the top line is not a version",
+        readme_problems(TWO, "Tested against mosquitto 2.1, released 2026-11-21", TWO_DAY), "states no version")
+refuses("a site claim whose only number is another product's version is refused",
+        site_problems(TWO, ["Released for mosquitto 2.1 on 2026-11-21"], TWO_DAY), "manifest declares")
+refuses("and a runtime number does not answer either",
+        site_problems(TWO, ["Released on python 3.12, 2026-11-21"], TWO_DAY), "manifest declares")
+refuses("and neither does a licence number",
+        site_problems(TWO, ["Released under BUSL-1.1 terms, 2026-11-21"], TWO_DAY), "manifest declares")
+check("a real claim keeps the claim when another product's number sits in the same line",
+      facts("Version 0.1.4, released with mosquitto 2.1 on 2026-11-09"), ("0.1.4", "2026-11-09"))
+check("and the two-component form keeps it the same way",
+      facts("Version 2.0, released with mosquitto 2.1 on 2026-11-21"), ("2.0", "2026-11-21"))
+check("a three-component number is not cut short by the two-component branch",
+      facts("Current release: 2.10.1, released 2026-11-21"), ("2.10.1", "2026-11-21"))
+check("and a tag name decorated with a build is not a release record",
+      declared_version(tag_fixture(["2.0+build2"])), None)
+release_fixtures()
 
 # --------------------------------------------------------------------------- the real faces
 
