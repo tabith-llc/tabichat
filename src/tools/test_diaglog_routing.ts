@@ -465,7 +465,10 @@ const indexSrc = read("index.ts");
   const promoted = (indexSrc.match(/noticeLost\("/g) ?? []).length;
   const quiet = (indexSrc.match(/notice\("record-only"/g) ?? []).length;
   check(`the six promoted sites are wired (derived from the shipped file: ${promoted})`, promoted, 6);
-  check(`the eight that stay quiet are still quiet, plus the helper's own record call (derived: ${quiet})`, quiet, 9);
+  // TEN as of leg 1767, named: the eight this cell was written for, plus the two receipt-board
+  // refusals in the ack site (no sender leaf; authorship conflict). Both record and present nothing,
+  // which is what "quiet" means here, so the count moved and no site changed arm.
+  check(`the ten that stay quiet are still quiet, plus the helper's own record call (derived: ${quiet})`, quiet, 11);
   for (const k of LOSS_KINDS as readonly string[])
     check(`...and the kind ${k} is named at a call site`, indexSrc.includes(`noticeLost("${k}"`), true);
   const stripped = indexSrc.replace(/noticeLost\("/g, 'noticeRecordOnly("');
