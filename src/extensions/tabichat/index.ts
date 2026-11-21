@@ -113,6 +113,7 @@ import {
   resolveAutoRenewLayered,
   autoRenewVerdict,
   renewInFlightRefusal,
+  renewSettledRefusal,
   controlChannelOf,
   isStaleCtxError,
   parkInbound,
@@ -245,12 +246,13 @@ import {
 // Opt-in: the whole extension is inert unless pi runs with --tabichat.
 // PROCESS-SCOPED STORE KEYS (tabichat#3). The factory body RE-RUNS on every session replacement —
 // that re-run is what mints a new BOOT tag (one renew can produce three boots in one process).
-// So a closure `let` is per-SESSION, whatever its comment claims, and two decisions must survive a
+// So a closure `let` is per-SESSION, whatever its comment claims, and three decisions must survive a
 // replacement and be visible to EVERY instance in this process: the auto-renew once-per-boot cap
 // (AC3 — a fork must not get a fresh cap per fork) and the renew in-flight latch (AC1 — one
 // replacement in flight per seat per process). They live on globalThis under named symbols,
 // initialised with `??=` so each factory re-run picks up the SAME store.
 const RENEW_INFLIGHT_KEY = Symbol.for("tabichat.renewInflight");
+const RENEW_SETTLED_KEY = Symbol.for("tabichat.renewSettled");
 const AUTO_RENEWED_KEY = Symbol.for("tabichat.autoRenewed");
 
 /**
@@ -797,6 +799,14 @@ export default function (pi: ExtensionAPI) {
       answer?.("refused", latch.reason);
       return;
     }
+    // tabichat#35 — the settle half of the same read, so a remote requester gets the named
+    // refusal and its receipt here too, not a silent queue-drain into the handler's refusal.
+    const settled = renewSettledRefusal(RENEW_SETTLED.get(nick) ?? null, Date.now());
+    if (!settled.ok) {
+      ctx.ui.notify(`[tabichat][laneadmin] ${settled.reason}`, "warning");
+      answer?.("refused", settled.reason);
+      return;
+    }
     try {
       await pi.sendUserMessage(RENEW_COMMAND, { expandPromptTemplates: true });
     } catch (e) {
@@ -1270,6 +1280,11 @@ export default function (pi: ExtensionAPI) {
   // (keys declared above the factory), so the cap and the in-flight latch are true facts about the
   // PROCESS, not about whichever session is newest.
   const RENEW_INFLIGHT = ((globalThis as Record<PropertyKey, unknown>)[RENEW_INFLIGHT_KEY] ??=
+    new Map<string, number>()) as Map<string, number>;
+  // tabichat#35 — the settle record lives on the SAME process scope for the same reason: the seat
+  // that must refuse a queued duplicate may be refusing it FROM the replacement session, and a
+  // closure Map would be empty exactly where the refusal is needed.
+  const RENEW_SETTLED = ((globalThis as Record<PropertyKey, unknown>)[RENEW_SETTLED_KEY] ??=
     new Map<string, number>()) as Map<string, number>;
   const AUTO_RENEWED = ((globalThis as Record<PropertyKey, unknown>)[AUTO_RENEWED_KEY] ??=
     new Set<string>()) as Set<string>;
@@ -2902,6 +2917,15 @@ export default function (pi: ExtensionAPI) {
       // laneadmin.ts:renewInFlightRefusal owns the decision; its backstop window means a stamp that
       // never cleared (a throw inside newSession) strands renewals for 15 minutes, not forever.
       {
+        // tabichat#35 — the settle check runs BEFORE the stamp so the existing check-then-stamp
+        // pair below stays a single uninterrupted statement (its wiring cell pins that), and a
+        // refused duplicate leaves no fresh in-flight stamp behind to strand the seat.
+        const settled = renewSettledRefusal(RENEW_SETTLED.get(nick) ?? null, Date.now());
+        if (!settled.ok) {
+          ctx.ui.notify(`[tabichat][renew] ${settled.reason}`, "warning");
+          diag("WARN", `[tabichat][renew] ${settled.reason}`);
+          return;
+        }
         const stamp = RENEW_INFLIGHT.get(nick) ?? null;
         const latch = renewInFlightRefusal(stamp, Date.now());
         if (!latch.ok) {
@@ -2974,6 +2998,10 @@ export default function (pi: ExtensionAPI) {
           // renew of this seat may run (AC4: the paired negative of the fork guard). Every other
           // terminal path below releases it too; the backstop window covers the paths that cannot.
           RENEW_INFLIGHT.delete(nick);
+          // tabichat#35 — and record the completion, so the latch this line frees is not re-opened
+          // by a duplicate the SAME boundary queued behind this renew. AC4 holds by time: once
+          // RENEW_SETTLE_MS passes, a deliberate renew renews (laneadmin.ts:renewSettledRefusal).
+          RENEW_SETTLED.set(nick, Date.now());
           // tabichat#19: the CONTEXT is not the only thing the dead session owned — `pi.sendUserMessage`
           // throws for the rest of the process (see the `sendUser` handle above), so every hand-off
           // from here on goes through the replacement session's own send.
@@ -3015,6 +3043,10 @@ export default function (pi: ExtensionAPI) {
         // print — so stderr stays as the operator's only channel (spec: this one is consequence-
         // bearing and stays at the UI), and the file is added as the record beside it.
         RENEW_INFLIGHT.delete(nick);
+        // tabichat#35 — the session WAS replaced here (only `withSession` did not run), so this
+        // path owes the same settle record as the live one; the `cancelled` branch above does NOT,
+        // because there the change never happened.
+        RENEW_SETTLED.set(nick, Date.now());
         const staleHandleLine =
           "[tabichat][renew] WARNING: session replaced but withSession did not fire — the live context handle is STALE. " +
           "Inbound room lines are caught and dropped rather than crashing the seat; restart this lane.";
