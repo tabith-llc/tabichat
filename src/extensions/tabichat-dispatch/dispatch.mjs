@@ -59,7 +59,6 @@ import {
   controlTopic,
   isAck,
   msgId,
-  msgTopic,
   nickFromAckTopic,
   peerRecordWins,
   peerState,
