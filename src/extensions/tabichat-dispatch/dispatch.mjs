@@ -21,7 +21,10 @@
 // IT SPEAKS AS A SEAT. The nick is `dispatch` (default; MQTT_DISPATCH_NICK moves it), it holds a
 // retained presence beat with a last-will that says offline, it reads the room's presence records to
 // decide whether its addressee is there, and its posts answer to the same length cap as any other
-// sender. No special topic, no special authority.
+// sender. No special topic, no special authority. The nick is checked where it is read: an identity
+// with no topic-leaf-safe form is a refusal at start, never a rewrite at publish time, and whatever
+// launches this process must carry the same name in its own line and in its env, or the identity and
+// the grant disagree and every post quietly loses its attribution.
 //
 // EVERY LOCATION IS DERIVED, never named — that is the site-agnostic ruling (B4). No host name, no
 // fleet path, no guest name appears in this file or in dispatch.ts's two siblings, and the gate greps
@@ -30,15 +33,19 @@
 //   broker   resolveBrokerFromDisk()      room  MQTT_ROOM        nick  MQTT_DISPATCH_NICK
 //   state    TABICHAT_DISPATCH_STATE    file  TABICHAT_DISPATCH_FILE   ledger  TABICHAT_DISPATCH_LEDGER
 //   tick     DISPATCH_TICK_S            zone  DISPATCH_DISPLAY_TZ      stale   per entry (`stale=`)
+//   overlap  per entry (`overlap=`)       catch-up  per entry (the `missed` column)  sender  MQTT_SENDER_TOPIC
 //
 // The state directory defaults under the user's agent directory, beside the room journal's own default
 // (extensions/tabichat/roomlog.ts), and NEVER under a temp path: a schedule that dies on a reboot is a
 // schedule that cannot be trusted to fire on a Friday. Point TABICHAT_DISPATCH_FILE at a file you track in
 // git and the schedule state is reviewed, per installation.
 //
-// THE LOCK IS THE OVERLAP RULE (B1): a job's fire takes a per-job lock file before it publishes and
-// releases it after, so a second fire cannot start while the first is running. A lock left behind by a
-// dead holder is judged, and a takeover is announced on the room — see dispatch.ts, which owns both.
+// THE LOCK IS THE OVERLAP RULE (B1, and the per-job field O1406 added): a job's fire takes a per-job
+// lock file before it publishes and releases it after, so a second fire cannot start while the first is
+// running. What a job may choose is only what becomes of a fire that LOST that lock — `hold-and-log`
+// (the default) keeps the slot and retries it, `drop-and-log` gives it up — and both write the fire
+// history, so no value runs a second copy. A lock left behind by a dead holder is judged, and a
+// takeover is announced on the room — see dispatch.ts, which owns all of it.
 import { mkdirSync, appendFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -71,6 +78,14 @@ const scheduleFile = env.TABICHAT_DISPATCH_FILE || join(stateDir, "schedule.cron
 const ledgerFile = env.TABICHAT_DISPATCH_LEDGER || join(stateDir, "ledger.jsonl");
 const lockDir = join(stateDir, "locks");
 const dispatchNick = env.MQTT_DISPATCH_NICK || S.DISPATCH_NICK;
+// The identity is customer-settable, so it is checked here, once, before a socket exists. A nick that
+// sanitises to a different leaf is the quiet case: the line still posts, and the per-sender grant a
+// reader relies on is the one that stopped applying to it.
+const identity = S.senderNickVerdict(dispatchNick);
+if (!identity.ok) {
+  console.error(`dispatch: refusing to start — the sender identity ${identity.why} (MQTT_DISPATCH_NICK, default ${S.DISPATCH_NICK})`);
+  process.exit(2);
+}
 const displayTz = env.DISPATCH_DISPLAY_TZ || "UTC";
 const tickMs = (Number.parseInt(env.DISPATCH_TICK_S ?? "", 10) || 60) * 1000;
 const seq = { n: 0 };
@@ -263,7 +278,7 @@ const runTick = async () => {
           console.error(`dispatch: event line not sent: ${redactUrl(String(err?.message ?? err))}`);
         }
       }
-      if (v.event === S.DISPATCH_EVENT.skipped) job.dueMs = S.nextFireUtc(e, job.dueMs);
+      if (S.slotIsGivenUp(v)) job.dueMs = S.nextFireUtc(e, job.dueMs);
       continue;
     }
     // The attempt row is already down (write-first: the failure worth recording is work nobody saw). What

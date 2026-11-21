@@ -518,19 +518,26 @@ file and prints every job's next fire in UTC, with no broker and no network, and
 exits non-zero on a line it cannot accept. Start it without `--check` and it
 keeps ticking, one line in the room per fire.
 
-A schedule line is crontab(5) plus three columns:
+A schedule line is crontab(5) plus the job's own settings:
 
 ```
-min hour dom mon dow  type  missed  to   <options>  text
-0 9 * * 1             cron  asap     bot  id=dep-currency tz=America/Denver  run the version check
+min hour dom mon dow  type  [missed]  to   <options>  text
+0 9 * * 1             cron  asap       bot  id=dep-currency tz=America/Denver  run the version check
+0 6 * * 3,6           cron  skip       sec  id=dep-scan overlap=drop-and-log   run the dependency scan
+0 8 * * *             cron             intake-bot id=intake-morning                check the intake directory
 ```
 
-`missed` is what to do with a slot your box slept through, and it is required on
-every line — you choose it per job, because a doubled scan and a missed morning
-job are different problems. `asap` fires the missed slot at the next tick and
-says how late it is; `skip` posts nothing late, announces the skip once, and
-waits for its next fire. Leave the column out and the line is refused when you
-edit it, not defaulted at three in the morning.
+`missed` is what to do with a slot your box slept through — you choose it per job, because a doubled
+scan and a missed morning job are different problems. `asap` fires the missed slot at the next tick and
+says how late it is; `skip` posts nothing late, announces the skip once, and waits for its next fire.
+The column is optional: a line that names nothing is `skip`, so a job that does not declare `asap`
+never arrives late on its own, and the history row is the record that a window passed.
+
+`overlap` is an option, not a column, and it is what becomes of a fire that could not start because the
+last run of that job is still going: `hold-and-log` — the answer when you say nothing — keeps the slot
+and runs it when the lock is free, `drop-and-log` gives that slot up. Both write the history row and
+both announce the hold. What neither can do is run two copies at once: the lock is what stops that,
+and this field only decides what happens to the fire the lock turned away.
 
 `to` is the recipient field — the only thing that routes a line — so it holds a
 nick or a comma-separated list, never the room-wide value: a schedule cannot
@@ -542,7 +549,8 @@ lock.
 
 **A job cannot run twice at itself.** Each fire takes a lock file before it
 publishes and puts it back afterwards, so a second fire of the same job holds off
-while the first is still going. A lock left behind by a process that died is
+while the first is still going — and what a job may choose is only what becomes of
+the fire that was held, which is `overlap` above. A lock left behind by a process that died is
 judged rather than trusted — by its own deadline (`stale=<seconds>`, default 3600)
 and, on the box that wrote it, by whether that process is still alive — and the
 takeover is announced in the room, because a job that quietly stopped is the
@@ -558,7 +566,13 @@ because a fallback to the box's own clock is how one Friday becomes two.
 
 `dispatch` is a seat like any other: nick `dispatch` (`MQTT_DISPATCH_NICK`), a
 presence beat, a last-will that says offline, and the same post cap. It never
-steers a lane mid-turn. **What it posts is a reminder, not an assignment** — the
+steers a lane mid-turn. The nick is checked where it is read: an identity that
+would be rewritten into a different topic leaf is refused at start, because the
+per-sender grant, the presence topic, and the author a reader sees are one string.
+So whatever launches this module carries that name twice — in the launcher line and
+beside it in its env — and the broker's ACL is minted for the name it actually uses:
+a seat whose identity and grant disagree is the case that posts fine and attributes
+nothing. **What it posts is a reminder, not an assignment** — the
 lane that carries the duty does so because whoever runs the fleet dispatched it,
 and no timer changes that.
 

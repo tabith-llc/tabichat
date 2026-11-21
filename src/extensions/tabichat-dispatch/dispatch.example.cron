@@ -2,10 +2,12 @@
 # TABICHAT_DISPATCH_FILE at your copy and run `bun src/extensions/tabichat-dispatch/dispatch.mjs --check` to have it refused or
 # accepted with every next fire printed in UTC.
 #
-# Columns: min hour dom mon dow type missed to <options> text
+# Columns: min hour dom mon dow type [missed] to <options> text
 #   type    cron | intake           (intake parses and holds: its watcher is a later leg)
-#   missed  asap | skip  REQUIRED. What to do with a slot this box slept through, chosen by the job
-#                       author. There is no class default: leave it out and the line is refused.
+#   missed  asap | skip  OPTIONAL. What to do with a slot this box slept through, chosen by the job
+#                       author: `asap` delivers it late and says how late, `skip` waits for the next
+#                       fire and announces the skip. Write nothing and you get `skip` — a job that
+#                       does not declare `asap` never arrives late on its own.
 #   to      one nick or a comma list. It is the RECIPIENT FIELD, the only thing that routes a line;
 #                       an @ in the text routes nothing. The room-wide value is refused here.
 #   options id=  REQUIRED, a lock-name-safe name: the lock and the fire-history rows are keyed on it,
@@ -13,6 +15,10 @@
 #           tz=  an IANA zone for the wall time on the left. Absent means UTC. Box-local time is read
 #                nowhere: an unknown name is a refusal, not a fallback.
 #           stale= seconds a fire may hold its lock before another tick may take it over (default 3600).
+#           overlap= what becomes of a fire that could NOT take the lock, because the last run is still
+#                going: `hold-and-log` (say nothing and this is what you get) keeps that slot and runs
+#                it once the lock is free; `drop-and-log` gives the slot up. Both write the history row
+#                and announce the hold — no value runs two copies of a job at once.
 #
 # A fired line is a reminder addressed to a lane. It is not a dispatch: the lane holding the duty acts
 # because the lead dispatched it, not because a timer spoke.
@@ -21,7 +27,9 @@
 0 9 * * 1 cron asap  cadence-bot  id=dep-currency tz=America/Denver run the version-currency check and record the row
 
 # Every Wednesday and Saturday at 06:00 UTC — one UTC job, so no zone column and nothing to convert.
-0 6 * * 3,6 cron skip sec-bot      id=dep-scan       run the third-party dependency scan for CVEs and updates
+# The scan is long and its result does not improve with a second copy, so a fire that finds the last
+# one still running gives that slot up and records that it did.
+0 6 * * 3,6 cron skip sec-bot      id=dep-scan overlap=drop-and-log run the third-party dependency scan for CVEs and updates
 
 # A morning directory check, five minutes late is fine, twice is not.
 0 8 * * * cron asap intake-bot     id=intake-morning check the intake directory for new jobs
