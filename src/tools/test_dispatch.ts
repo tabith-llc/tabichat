@@ -338,6 +338,40 @@ check("CELL (e) …and that scan walked every file it found, not a hand-carried 
 check("CELL (e) POSITIVE CONTROL — the same predicate sees a token when a file does name a site",
   grepHits(`state lives in /home/agent/${BANNED[0]} on ${BANNED[5]}`).length, 2);
 
+// ─── 6b. THE RETIRED ENTITY NAMES (R-3030 says the name lands ONCE), over the same directory-as-a-set bar ─
+// The release merge this branch waits on is the route a retired name comes back by: the neighbouring line
+// writes `console.error("sched: receipt not journalled …")`, and hand-resolving that onto this side brings the
+// prefix back while every other cell stays green. So the bar below walks the module DIRECTORY (not a ship list)
+// plus the shipped words, for the exact tokens the rename retired. The English noun for the role stays legal on
+// purpose — `docs/repository-map.md:18` and `INSTALL.md:83` both read "the `dispatch` scheduler" — because a
+// sweep that refuses prose is a sweep someone edits away the first time it annoys them, and the ruling was
+// about the name, not the noun.
+const RETIRED = ["SCHED_EVENT", "SCHEDULER_NICK", "MQTT_SCHED_NICK", "TABICHAT_SCHED", "SCHED_TICK_S",
+  "SCHED_DISPLAY_TZ", "schedVerdict", "schedNick", "sched:"];
+const retiredIn = (text: string) => RETIRED.filter((t) => text.includes(t));
+const walkFiles = (path: string): string[] =>
+  statSync(path).isFile() ? [path] : readdirSync(path).flatMap((n) => walkFiles(join(path, n)));
+const ROOT_DIR = join(import.meta.dir, "..", "..");
+// A stripped tree is a RED CELL, not a stack trace: a missing word-file or `docs/` drops out of the walk and
+// the coverage cell below answers with a count that no longer adds up. (Measured: an earlier draft threw
+// ENOENT from `walkFiles` when run against a copy that carried `src/` only.)
+const RETIRED_SURFACE = [
+  ...moduleFiles.map((f) => join(MOD, f)),
+  ...(existsSync(join(ROOT_DIR, "docs")) ? walkFiles(join(ROOT_DIR, "docs")).sort() : []),
+  join(ROOT_DIR, "INSTALL.md"),
+  join(ROOT_DIR, "CHANGELOG.md"),
+].filter((f) => existsSync(f));
+const shortOf = (f: string) => f.slice(ROOT_DIR.length + 1);
+check("CELL (r) nothing on the shipped surface calls the entity a name it carried before R-3030",
+  RETIRED_SURFACE.flatMap((f) => retiredIn(readFileSync(f, "utf8")).map((t) => `${shortOf(f)}: ${t}`)), []);
+check("CELL (r) …and the scan covered the module DIRECTORY plus the shipped words, so that zero is coverage",
+  [RETIRED_SURFACE.filter((f) => shortOf(f).startsWith("src/extensions/tabichat-dispatch/")).length,
+    RETIRED_SURFACE.length >= moduleFiles.length + 10],
+  [moduleFiles.length, true]);
+check("CELL (r) POSITIVE CONTROL — the predicate sees the merge's own log prefix and a re-named constant",
+  [retiredIn('console.error("sched: receipt not journalled — see the exit log");').length,
+    retiredIn("export const SCHEDULER_NICK = \"scheduler\";").length], [1, 1]);
+
 // ─── 7. SOURCE-SHAPE (a grep, and it says so): the daemon really runs the gate ───────────────
 const tool = readFileSync(join(MOD, "dispatch.mjs"), "utf8");
 const ext = readFileSync(join(MOD, "dispatch.ts"), "utf8");

@@ -144,7 +144,12 @@ case "$EXT" in
     # neighbour is not installed.
     LOADCHECK=(dispatch.ts)
     LOADCHECK_SUBDIR="$EXT"
-    LOADCHECK_SIBLINGS=(tabichat/mention.ts tabichat/roommsg.ts)
+    # All FOUR of the daemon's cross-arm import edges, not the two the decision module happens to need:
+    # dispatch.mjs reaches ../tabichat/broker.ts and ../tabichat/tlsopts.ts as well (F-1775-b). A neighbour
+    # missing one of these used to load-check `load ok` and then die on its first real invocation with
+    # `Cannot find module '../tabichat/broker.ts'` — `bun build` walks the SOURCE tree, where every sibling
+    # exists, so it can never answer the installed-tree question this probe is for.
+    LOADCHECK_SIBLINGS=(tabichat/mention.ts tabichat/roommsg.ts tabichat/broker.ts tabichat/tlsopts.ts)
     LOADCHECK_EXPORT=dispatchVerdict
     BUILD_ENTRY=dispatch.mjs
     GATES=(test_dispatch.ts)
@@ -628,7 +633,14 @@ probe_bare_specifiers() { # prints "<file> <specifier>" for each quoted module s
 }
 
 load_check_tree() { # $1 = dir holding the FILES set; $2 = which stage this is, said back on refusal; $3 = the extensions/ dir the sibling arms live in (default: $1's parent)
-  local dir="$1" what="$2" out m bare siblingbase="${3:-$(dirname "$dir")}"
+  # TWO declarations, on purpose: bash expands every word of a `local` list before it assigns any of them,
+  # so with `$3` absent the old one-liner ran `dirname "$dir"` while `$dir` was still unset — under
+  # `set -u` that printed an unbound-variable error and left `siblingbase` empty, which made the documented
+  # read-only `--loadcheck DIR` action refuse a COMPLETE tree (F-1775-a). Declaring `siblingbase` after the
+  # line that sets `dir` makes the default mean what it says. The deploy path passes three arguments and was
+  # never affected.
+  local dir="$1" what="$2" out m bare
+  local siblingbase="${3:-$(dirname "$dir")}"
   local probe_root s d
   # A MIRRORED PROBE, for an arm that imports an installed sibling. Flattened, `../tabichat/mention.ts`
   # from that arm's own module resolves one level ABOVE the probe — into whatever the host keeps there —
