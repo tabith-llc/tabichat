@@ -295,12 +295,16 @@ two deprecation notices above, this boot line is new and it is about a file mode
     Warning: File /fixture/config/acl.conf has world readable permissions. Future versions will refuse to
     load this file. To fix this, use `chmod 0700 /fixture/config/acl.conf`.
 
-The fixture has to open its tree so the daemon's dropped user can traverse it, and that leaves the ACL file
-readable by everyone, which is precisely what a later build will refuse to load. Nothing is broken today and
-the warning is the notice, so the forward-compatible move is yours to make on your own host: keep the ACL file
-readable only by the owner and the daemon's group, and re-check this line when you change images. A customer
-running a broker of their own, where nothing has to be opened for a throwaway container, should simply not land
-an ACL file world-readable in the first place.
+The fixture used to draw this line: its tree had to be open enough for the daemon's dropped user to traverse
+it, and the bit that let one read the other was the world bit, which is precisely what a later build says it
+will refuse to load. Since leg 1761 the fixture's ACL file is `0600` with a per-uid ACL entry for the account
+the daemon drops to (`setfacl -m u:<uid>:r`, the uid read from the image), so the line above no longer appears
+in a fixture boot log. Two notices on the same file do remain — `owner is not mosquitto` and `group is not
+mosquitto` — and they are about ownership, so a lane account cannot retire them and a host does not need to.
+Nothing here is broken today; the forward-compatible move on your own host is the shape that carries no notice
+at all: own the ACL file as root, give the broker's account the group, `chmod 0640`, and re-check this line
+when you change images. A customer running a broker of their own, where nothing has to be opened for a
+throwaway container, should simply not land an ACL file world-readable in the first place.
 
 ## Before an ACL file moves — enumerate, print, diff (a requirement, not advice)
 
