@@ -86,7 +86,8 @@ the broker from starting at all:
 1. **`acl_file` in the global block under `per_listener_settings true` is a load error** — `"The
    'acl_file' option requires a listener to be defined first."` Paste the block as written and
    `systemctl reload mosquitto` drops the room, including the seat that ran it. Fixed: `acl_file` and
-   `allow_anonymous` live inside the listener.
+   the per-listener anonymous flag live inside the listener — on 2.1.x that flag is
+   `listener_allow_anonymous`, and `allow_anonymous` there prints a deprecation.
 2. **`tls_version tls1.3` is not a value mosquitto accepts** — `"Unsupported tls_version
    \"tls1.3\"."` The spelling is `tlsv1.3`.
 3. **`tls_use_subject CN=%s` IS NOT A MOSQUITTO OPTION** — `"Unknown configuration variable

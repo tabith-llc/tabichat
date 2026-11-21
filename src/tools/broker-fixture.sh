@@ -140,11 +140,25 @@ start() {
   fi
   [ -s "$FIX/config/acl.conf" ] || { log "empty acl after substitution"; exit 1; }
 
-  # 3. the daemon in this image drops to the `mosquitto` user, which cannot traverse a 0700 mktemp
-  #    dir or read a 0600 agent-owned key, so the tree the CONTAINER sees is opened. Throwaway
-  #    material, rm -rf'd on `down`, never a certificate authority and never a person's own keys. Only the
-  #    SERVER key needs to be readable by the daemon; CLIENT keys stay 0600 and are opened by the
-  #    test client process, which runs as the lane user.
+  # 3. THE MODES BELOW ARE FORCED BY THE TOPOLOGY, NOT CHOSEN, and they draw a warning worth reading.
+  #    The daemon in this image starts as root and drops to its own account — measured uid 1883, the
+  #    image's `mosquitto` user — while the tree belongs to whoever ran the fixture (here uid 1001).
+  #    A lane cannot `chown` or `chgrp` to 1883, and `setfacl` is not on this box, so the only bit that
+  #    lets the daemon read the ACL and the server key is the world bit. That is what these 644s are.
+  #    Measured on 2.1.4, same tree, three arms: ACL at 0600 → `Error: Unable to open acl_file` and the
+  #    broker refuses; `--user 1001:1001` with ACL at 0600 → reads it and no warning, but
+  #    `/mosquitto/data` is owned 1883 and `touch` there answers `Permission denied`, so persistence
+  #    breaks and `test_retention.ts` loses the durability ground it stands on; the world bit → works,
+  #    and 2.1.4 says so: "File … has world readable permissions. Future versions will refuse to load
+  #    this file." So the warning is accurate and unfixable from here without changing what this
+  #    fixture proves, and the office's three routes are: run the broker as the lane uid and give it a
+  #    writable data dir, stage the tree in a named volume from a root helper container (a second
+  #    lifecycle to tear down), or install `acl` for a per-uid entry. None of them is a chmod edit.
+  #    What the modes are NOT is a recommendation: this is throwaway material in a temp directory,
+  #    rm -rf'd on `down`, never a certificate authority and never a person's own keys. A host running
+  #    these bytes uses root:mosquitto 0640 on the ACL — docs/broker/tabichat.conf says so.
+  #    Only the SERVER key needs to be readable by the daemon; CLIENT keys stay 0600 and are opened by
+  #    the test client process, which runs as the lane user.
   chmod 755 "$FIX" "$FIX/config" "$FIX/pki" "$FIX/pki/ca" "$FIX/pki/server" "$FIX/pki/clients"
   chmod 644 "$FIX/config/mosquitto.conf" "$FIX/config/acl.conf" \
            "$FIX/pki/ca/ca.crt" "$FIX/pki/server/leaf.crt" "$FIX/pki/acl-generated.conf"
