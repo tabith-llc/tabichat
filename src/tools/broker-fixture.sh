@@ -80,6 +80,19 @@ free_port() {
 
 start() {
   PHASE="${1:-phase1}"
+  # THE WRONG-HARNESS GUARD, and it sits here rather than in each caller because this is the one place
+  # a broker boots. `bun test <file>` executes a tool file's top level, and the only field that
+  # distinguishes that form from `bun <file>` is NODE_ENV, which the harness sets to `test`: on bun
+  # 1.4.4 `import.meta.main`, `Bun.main` and `process.argv[1]` read identically in both forms
+  # (measured side by side at leg 1795), so a per-file guard would have closed nothing. `down` is
+  # deliberately NOT guarded — a teardown that refuses keeps the broker running.
+  if [ "${NODE_ENV:-}" = "test" ]; then
+    log "REFUSED — NODE_ENV=test, the value the test harness exports, and a fixture started under it"
+    log "is a broker that harness will not tear down. To get a real run, either:"
+    log "  bun src/tools/test_broker_auth.ts                       (the file's own runner form)"
+    log "  env -u NODE_ENV sh src/tools/broker-fixture.sh up phase1  (this script directly)"
+    exit 1
+  fi
   case "$PHASE" in phase1|phase2) ;; *) log "usage: $0 up [phase1|phase2]"; exit 2 ;; esac
   need_tools
   # The predecessor we clear is OUR OWN (same owner) and nothing else. The record is owner-scoped
