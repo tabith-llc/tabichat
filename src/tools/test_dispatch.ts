@@ -3,12 +3,12 @@
 // except in compliance with the License. You may obtain a copy of the License at the LICENSE
 // file in the repository root. SPDX-License-Identifier: BUSL-1.1
 /**
- * Truth table for the tabichat scheduler (leg 1651).
- *   bun src/tools/test_sched.ts        (exit 1 on any failure)
+ * Truth table for the tabichat dispatch module (legs 1651, 1677).
+ *   bun src/tools/test_dispatch.ts        (exit 1 on any failure)
  *
  * WHAT THIS GATE HOLDS, and why each half is paired. The rulings it builds to (O1342–O1349) are:
  * overlap prevented by a LOCK rather than decided per tick; a missed-fire setting carried by EVERY
- * entry and refused when it is missing; the scheduler on-room as `scheduler`; a host that is DERIVED
+ * entry and refused when it is missing; the module on-room as `dispatch`; a host that is DERIVED
  * and never named; and state stored in UTC. Each is a gate, and every gate here gets its rejection
  * case, because a check that only passes the happy path is the class this project has been bitten by.
  *
@@ -27,7 +27,7 @@
  * cell waits, and no cell needs a broker — which is also the proof of the bar that the lock must work
  * on one box without the room. The scratch directories this file writes live under the system temp
  * path because they are the gate's own props; the PRODUCT never puts schedule state, locks, or the
- * fire-history table there (see `stateDir` in sched.mjs and the design note's §4).
+ * fire-history table there (see `stateDir` in dispatch.mjs and the design note's §4).
  *
  * THE SOURCE-SHAPE HALF is a grep and says so, in the `laneadmin.ts` tradition: a module can be
  * perfectly tested and still be dead code, so these cells assert the daemon really takes the lock,
@@ -35,11 +35,14 @@
  * and that this file is actually registered in the deploy gate list. They keep the shape. They are not
  * the proof — the physical "a line reached a lane and its ack says so" check is a later leg.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ackTopic, nickFromAckTopic, topicLeaf } from "../extensions/tabichat/roommsg.ts";
-import * as S from "./sched.ts";
+import * as S from "../extensions/tabichat-dispatch/dispatch.ts";
+
+/** The module moved under its own add-on directory (R-3028); every source-shape cell below reads it there. */
+const MOD = join(import.meta.dir, "..", "extensions", "tabichat-dispatch");
 
 let failed = 0;
 let okCount = 0;
@@ -119,7 +122,7 @@ check("a zone that is not an IANA name is refused — times must not fall throug
 const twoSameId = S.parseSchedule(`${MORNING}\n0 9 * * * cron asap bot-a id=morning second line\n`);
 check("two entries sharing an id are refused (one id is one lock)",
   twoSameId.ok ? "PARSED" : twoSameId.errors.filter((e) => e.includes("already used on line")).length, 1);
-const shippedExample = S.parseSchedule(readFileSync(join(import.meta.dir, "schedule.example.cron"), "utf8"));
+const shippedExample = S.parseSchedule(readFileSync(join(MOD, "dispatch.example.cron"), "utf8"));
 check("the shipped example schedule loads with no refusal",
   shippedExample.ok ? shippedExample.entries.length : shippedExample, 3);
 check("and its three jobs carry distinct ids",
@@ -166,7 +169,7 @@ check("an impossible date answers null, and authoring says so instead of printin
   [null, true]);
 
 // ─── 3. THE LOCK (cells a and b) — real files, no broker anywhere near this ──────────────────
-const dir = mkdtempSync(join(tmpdir(), "tabichat-sched-"));
+const dir = mkdtempSync(join(tmpdir(), "tabichat-dispatch-"));
 const staleJob = entryOf("*/5 * * * * cron asap bot-a id=quick stale=120 keep the directory check current");
 const morning = entryOf(MORNING);
 const holderA = { boot: "aaaa11", pid: 4101 };
@@ -180,16 +183,16 @@ try {
   const second = S.acquireLock(dir, morning, holderB, NOW + 60_000, NOW + 60_000, alive);
   check("CELL (a) a second fire while it is held is told HELD — overlap is prevented, not decided",
     second.kind, "held");
-  const v2 = S.schedVerdict({ entry: morning, nowMs: NOW + 60_000, dueMs: NOW + 60_000, acquired: second, targetPresent: true });
-  check("CELL (a) and the verdict on a held lock posts NOTHING", [v2.fire, v2.hold, v2.event], [false, true, S.SCHED_EVENT.heldLock]);
+  const v2 = S.dispatchVerdict({ entry: morning, nowMs: NOW + 60_000, dueMs: NOW + 60_000, acquired: second, targetPresent: true });
+  check("CELL (a) and the verdict on a held lock posts NOTHING", [v2.fire, v2.hold, v2.event], [false, true, S.DISPATCH_EVENT.heldLock]);
   check("CELL (a) so across the two askers exactly ONE fire is possible, and this gate ran it with no broker at all",
     [first, second].filter((a) => a.kind === "acquired").length, 1);
-  const freeVerdict = S.schedVerdict({
+  const freeVerdict = S.dispatchVerdict({
     entry: morning, nowMs: NOW, dueMs: NOW, targetPresent: true,
     acquired: S.acquireLock(dir, scan, holderB, NOW, NOW, alive),
   });
   check("CELL (a) POSITIVE CONTROL — a job with a free lock DOES fire, so the hold above is the lock and not the predicate",
-    [freeVerdict.fire, freeVerdict.event], [true, S.SCHED_EVENT.fired]);
+    [freeVerdict.fire, freeVerdict.event], [true, S.DISPATCH_EVENT.fired]);
   check("and a lock is one file per job identity, named by the id the author wrote",
     [S.lockPath(dir, "morning").endsWith("/morning.lock"), S.lockPath(dir, "morning") !== S.lockPath(dir, "scan")],
     [true, true]);
@@ -204,10 +207,10 @@ try {
   const took = S.acquireLock(dir, staleJob, holderA, NOW, NOW, alive);
   const later = S.acquireLock(dir, staleJob, holderB, NOW + 121_000, NOW + 121_000, alive);
   check("CELL (b) a lock past its deadline is TAKEN OVER", [took.kind, later.kind], ["acquired", "took-over"]);
-  const vTook = S.schedVerdict({ entry: staleJob, nowMs: NOW + 121_000, dueMs: NOW + 121_000, acquired: later, targetPresent: true });
-  check("CELL (b) and the takeover emits the NAMED event", [vTook.event, vTook.tookOver], [S.SCHED_EVENT.takeover, true]);
+  const vTook = S.dispatchVerdict({ entry: staleJob, nowMs: NOW + 121_000, dueMs: NOW + 121_000, acquired: later, targetPresent: true });
+  check("CELL (b) and the takeover emits the NAMED event", [vTook.event, vTook.tookOver], [S.DISPATCH_EVENT.takeover, true]);
   check("CELL (b) the takeover line carries the event name, so a stopped job is readable in the room",
-    S.takeoverMessage(staleJob, later as { kind: "took-over"; why: string }).startsWith(S.SCHED_EVENT.takeover), true);
+    S.takeoverMessage(staleJob, later as { kind: "took-over"; why: string }).startsWith(S.DISPATCH_EVENT.takeover), true);
   check("CELL (b) POSITIVE CONTROL — the same holder well inside its deadline is NOT taken over",
     S.acquireLock(dir, staleJob, holderB, NOW + 60_000, NOW + 60_000, alive).kind, "held");
   check("…and a long fire that is still running inside `stale=` keeps the lock",
@@ -241,25 +244,25 @@ try {
 // ─── 4. the verdict table, restated against the lock (design note §6) ─────────────────────────
 const heldAcq = { kind: "held", why: "held by aaaaaa/1 since now" } as const;
 const acquired = (e: S.SchedEntry) => ({ kind: "acquired", lock: S.newLock(e, holderA, NOW, NOW) }) as const;
-const v = (e: S.SchedEntry, over: Partial<Parameters<typeof S.schedVerdict>[0]>) =>
-  S.schedVerdict({ entry: e, nowMs: NOW, dueMs: NOW, acquired: acquired(e), targetPresent: true, ...over });
+const v = (e: S.SchedEntry, over: Partial<Parameters<typeof S.dispatchVerdict>[0]>) =>
+  S.dispatchVerdict({ entry: e, nowMs: NOW, dueMs: NOW, acquired: acquired(e), targetPresent: true, ...over });
 
 check("row 1 — overlap is a lock outcome, and the verdict has no skip-or-stack option",
-  v(morning, { acquired: heldAcq as never }).event, S.SCHED_EVENT.heldLock);
+  v(morning, { acquired: heldAcq as never }).event, S.DISPATCH_EVENT.heldLock);
 check("row 5 — a slept-through slot with missed=asap fires late and says late",
-  ((x) => [x.fire, x.event, x.lateMs])(v(morning, { nowMs: NOW + 3_600_000 })), [true, S.SCHED_EVENT.late, 3_600_000]);
+  ((x) => [x.fire, x.event, x.lateMs])(v(morning, { nowMs: NOW + 3_600_000 })), [true, S.DISPATCH_EVENT.late, 3_600_000]);
 check("row 6 — the same slot with missed=skip does not fire late, and posts the skip",
   ((x) => [x.fire, x.event, x.reason.includes("skip until next fire")])(v(scan, { nowMs: NOW + 3_600_000 })),
-  [false, S.SCHED_EVENT.skipped, true]);
+  [false, S.DISPATCH_EVENT.skipped, true]);
 check("row 5/6 POSITIVE CONTROL — a slot due right now is neither late nor skipped, for either setting",
-  [v(morning, {}).event, v(scan, {}).event], [S.SCHED_EVENT.fired, S.SCHED_EVENT.fired]);
+  [v(morning, {}).event, v(scan, {}).event], [S.DISPATCH_EVENT.fired, S.DISPATCH_EVENT.fired]);
 check("row 8 — a job addressed to a seat that is not present is recorded NOT-DELIVERED, not pending",
   ((x) => [x.fire, x.hold, x.event, x.reason.includes("not-delivered")])(v(morning, { targetPresent: false })),
-  [false, true, S.SCHED_EVENT.offline, true]);
+  [false, true, S.DISPATCH_EVENT.offline, true]);
 check("row 4 — an intake entry is read and held with the watcher named, never dropped in silence",
   ((x) => [x.hold, x.event, x.reason.includes("watcher")])(
     v(entryOf("*/5 * * * * intake asap bot-a id=watch /home/agent/intake/"), {})),
-  [true, S.SCHED_EVENT.watcher, true]);
+  [true, S.DISPATCH_EVENT.watcher, true]);
 check("a slot not yet due is not a fire and not an event either",
   ((x) => [x.fire, x.hold, x.event])(v(morning, { dueMs: NOW + 600_000 })), [false, false, ""]);
 check("and nothing scheduled at all answers the same way (a `Feb 30` entry can never fire)",
@@ -277,11 +280,11 @@ check("a late fire says how late and when it was due, in UTC",
     S.firedMessage(morning, v(morning, { nowMs: NOW + 3_600_000 }))), [true, true]);
 
 // ─── 5. the fire-history table ────────────────────────────────────────────────────────────────
-const row = S.ledgerRow(morning, v(morning, {}), { nowMs: NOW, msgId: "scheduler-1-aaaa11", present: true });
+const row = S.ledgerRow(morning, v(morning, {}), { nowMs: NOW, msgId: "dispatch-1-aaaa11", present: true });
 check("the row carries exactly the table's columns, in order", Object.keys(row), S.LEDGER_COLUMNS);
 check("every stamp it stores is UTC", [row.utc.endsWith("+00:00") || row.utc.endsWith("Z"), row.slot.endsWith("Z")], [true, true]);
 check("an on-time fire is journalled as fired, with the message id that went out",
-  [row.outcome, row.msgId], ["fired", "scheduler-1-aaaa11"]);
+  [row.outcome, row.msgId], ["fired", "dispatch-1-aaaa11"]);
 check("a held fire is journalled as held, and keeps the reason that explains it",
   ((x) => [x.outcome, x.reason.includes("held by")])(S.ledgerRow(morning, v(morning, { acquired: heldAcq as never }), { nowMs: NOW })),
   ["held", true]);
@@ -316,30 +319,74 @@ const BANNED_HEX = [
   "776f726b35",                                    // this pen's venue directory
 ];
 const BANNED = BANNED_HEX.map((h) => Buffer.from(h, "hex").toString("utf8"));
-const SHIPPED = ["sched.ts", "sched.mjs", "schedule.example.cron"];
+const SHIPPED = ["dispatch.ts", "dispatch.mjs", "dispatch.example.cron"];
 const grepHits = (text: string): string[] => BANNED.filter((b) => text.includes(b));
 const shippedHits = SHIPPED.map((f) => {
-  const t = readFileSync(join(import.meta.dir, f), "utf8");
+  const t = readFileSync(join(MOD, f), "utf8");
   return { f, hits: grepHits(t) };
 }).filter((x) => x.hits.length);
-check("CELL (e) the shipped scheduler surface names no fleet host, no fleet path, no guest name",
+check("CELL (e) the shipped dispatch surface names no fleet host, no fleet path, no guest name",
   shippedHits, []);
 check("CELL (e) …and it scanned the whole set, so an empty answer is coverage and not silence",
-  SHIPPED.map((f) => readFileSync(join(import.meta.dir, f), "utf8").length > 400), [true, true, true]);
+  SHIPPED.map((f) => readFileSync(join(MOD, f), "utf8").length > 400), [true, true, true]);
+// The add-on ships as a DIRECTORY, so the bar is over the directory — every file in it, including the ones
+// a ship-set list could forget — and the file count is printed beside the zero so the answer is coverage.
+const moduleFiles = readdirSync(MOD).filter((f) => existsSync(join(MOD, f)) && statSync(join(MOD, f)).isFile()).sort();
+check("CELL (e) the whole module DIRECTORY names no fleet host, fleet path or guest name",
+  moduleFiles.flatMap((f) => grepHits(readFileSync(join(MOD, f), "utf8")).map((b) => `${f}: ${b}`)), []);
+check("CELL (e) …and that scan walked every file it found, not a hand-carried three",
+  [moduleFiles.length >= SHIPPED.length + 1, moduleFiles.includes("package.json")], [true, true]);
 check("CELL (e) POSITIVE CONTROL — the same predicate sees a token when a file does name a site",
   grepHits(`state lives in /home/agent/${BANNED[0]} on ${BANNED[5]}`).length, 2);
 
+// ─── 6b. THE RETIRED ENTITY NAMES (R-3030 says the name lands ONCE), over the same directory-as-a-set bar ─
+// The release merge this branch waits on is the route a retired name comes back by: the neighbouring line
+// writes `console.error("sched: receipt not journalled …")`, and hand-resolving that onto this side brings the
+// prefix back while every other cell stays green. So the bar below walks the module DIRECTORY (not a ship list)
+// plus the shipped words, for the exact tokens the rename retired. The English noun for the role stays legal on
+// purpose — `docs/repository-map.md:18` and `INSTALL.md:83` both read "the `dispatch` scheduler" — because a
+// sweep that refuses prose is a sweep someone edits away the first time it annoys them, and the ruling was
+// about the name, not the noun.
+const RETIRED = ["SCHED_EVENT", "SCHEDULER_NICK", "MQTT_SCHED_NICK", "TABICHAT_SCHED", "SCHED_TICK_S",
+  "SCHED_DISPLAY_TZ", "schedVerdict", "schedNick", "sched:"];
+const retiredIn = (text: string) => RETIRED.filter((t) => text.includes(t));
+const walkFiles = (path: string): string[] =>
+  statSync(path).isFile() ? [path] : readdirSync(path).flatMap((n) => walkFiles(join(path, n)));
+const ROOT_DIR = join(import.meta.dir, "..", "..");
+// A stripped tree is a RED CELL, not a stack trace: a missing word-file or `docs/` drops out of the walk and
+// the coverage cell below answers with a count that no longer adds up. (Measured: an earlier draft threw
+// ENOENT from `walkFiles` when run against a copy that carried `src/` only.)
+const RETIRED_SURFACE = [
+  ...moduleFiles.map((f) => join(MOD, f)),
+  ...(existsSync(join(ROOT_DIR, "docs")) ? walkFiles(join(ROOT_DIR, "docs")).sort() : []),
+  join(ROOT_DIR, "INSTALL.md"),
+  join(ROOT_DIR, "CHANGELOG.md"),
+].filter((f) => existsSync(f));
+const shortOf = (f: string) => f.slice(ROOT_DIR.length + 1);
+check("CELL (r) nothing on the shipped surface calls the entity a name it carried before R-3030",
+  RETIRED_SURFACE.flatMap((f) => retiredIn(readFileSync(f, "utf8")).map((t) => `${shortOf(f)}: ${t}`)), []);
+check("CELL (r) …and the scan covered the module DIRECTORY plus the shipped words, so that zero is coverage",
+  [RETIRED_SURFACE.filter((f) => shortOf(f).startsWith("src/extensions/tabichat-dispatch/")).length,
+    RETIRED_SURFACE.length >= moduleFiles.length + 10],
+  [moduleFiles.length, true]);
+check("CELL (r) POSITIVE CONTROL — the predicate sees the merge's own log prefix and a re-named constant",
+  [retiredIn('console.error("sched: receipt not journalled — see the exit log");').length,
+    retiredIn("export const SCHEDULER_NICK = \"scheduler\";").length], [1, 1]);
+
 // ─── 7. SOURCE-SHAPE (a grep, and it says so): the daemon really runs the gate ───────────────
-const tool = readFileSync(join(import.meta.dir, "sched.mjs"), "utf8");
-const ext = readFileSync(join(import.meta.dir, "sched.ts"), "utf8");
+const tool = readFileSync(join(MOD, "dispatch.mjs"), "utf8");
+const ext = readFileSync(join(MOD, "dispatch.ts"), "utf8");
 const deploy = readFileSync(join(import.meta.dir, "deploy-tabichat.sh"), "utf8");
 check("the daemon takes the lock, asks the verdict, and releases it",
-  [/S\.acquireLock\(/.test(tool), /S\.schedVerdict\(/.test(tool), /S\.releaseLock\(/.test(tool)], [true, true, true]);
+  [/S\.acquireLock\(/.test(tool), /S\.dispatchVerdict\(/.test(tool), /S\.releaseLock\(/.test(tool)], [true, true, true]);
+// The second half is the sibling import path, which the add-on move re-pointed (the module now reads its
+// installed neighbour, not the source tree's layout). What the cell guards is unchanged: the module borrows
+// the room's OWN addressing predicate rather than re-implementing it.
 check("routing is the recipient FIELD, and the field predicate is the room's own",
-  [/recipientField\(/.test(ext), /from "\.\.\/extensions\/tabichat\/mention\.ts"/.test(ext)], [true, true]);
+  [/recipientField\(/.test(ext), /from "\.\.\/tabichat\/mention\.ts"/.test(ext)], [true, true]);
 check("the payload is built by the room's own builder, with an id from the room's own minter",
   [/roomPayload\(/.test(tool), /msgId\(/.test(tool)], [true, true]);
-check("no scheduler path ever sets steer — a timer must not interrupt a lane mid-turn",
+check("no dispatch path ever sets steer — a timer must not interrupt a lane mid-turn",
   /steer:\s*(true|1)/.test(tool), false);
 check("POSITIVE CONTROL for that grep: steer is a real key the lanes do set",
   /steer/.test(readFileSync(join(import.meta.dir, "..", "extensions", "tabichat", "roommsg.ts"), "utf8")), true);
@@ -352,13 +399,98 @@ check("the presence beat is retained and the last-will says offline, which is wh
 check("the ledger is written before the publish, on the same lost-work principle as the exit log",
   tool.indexOf("ledgerAppend(isFire") < tool.indexOf("await publish(S.firedMessage"), true);
 check("state is never a temp path in the product: the default hangs off the home agent dir",
-  [/.pi\/agent\/tabichat-scheduler/.test(tool), /tmpdir\(\)/.test(tool)], [true, false]);
+  [/.pi\/agent\/tabichat-dispatch/.test(tool), /tmpdir\(\)/.test(tool)], [true, false]);
 check("and the fire history is a table, so the columns named in the design are the columns written",
   [/LEDGER_COLUMNS/.test(ext), /ledgerLine\(/.test(tool)], [true, true]);
-check("THIS GATE IS REGISTERED, or it is a check nobody runs (the census is the reason it exists)",
-  /GATES\+=\((?:[^\n]*\s)?test_sched\.ts(?:\s[^\n]*)?\)/.test(deploy), true);
+// The arm this module ships in, sliced the way test_deploy_closure.ts slices the tabichat one: the case
+// block first, then the arrays read INSIDE it. `tabichat-dispatch)` does not match that file's
+// `\n\s*tabichat\)\n` anchor, so the two arms cannot count into each other.
+const dispatchArm = (deploy.match(/\n\s*tabichat-dispatch\)\n([\s\S]*?)\n\s*;;/) ?? [, ""])[1];
+const armArray = (arm: string, key: string): string[] =>
+  (arm.match(new RegExp(`^\\s*${key}=\\((.*)\\)$`, "m")) ?? [, ""])[1].trim().split(/\s+/).filter(Boolean);
+check("THIS GATE IS REGISTERED in its own arm's GATES literal, or it is a check nobody runs (iid 13's census)",
+  armArray(dispatchArm, "GATES").includes("test_dispatch.ts"), true);
 check("POSITIVE CONTROL for the registration grep: the same predicate sees a gate that is not there",
-  /GATES\+=\((?:[^\n]*\s)?test_a_gate_that_does_not_exist\.ts(?:\s[^\n]*)?\)/.test(deploy), false);
+  armArray(dispatchArm, "GATES").includes("test_a_gate_that_does_not_exist.ts"), false);
+check("…and the arm ships the module as an add-on: LOADCHECK names the decision module, not the daemon",
+  armArray(dispatchArm, "LOADCHECK"), ["dispatch.ts"]);
+check("…and every member of the arm's ship set exists on disk, so `deploy` cannot be pointed at a name that left the tree",
+  armArray(dispatchArm, "FILES").map((f) => existsSync(join(MOD, f))),
+  armArray(dispatchArm, "FILES").map(() => true));
+check("…and nothing stayed behind at the old core-tools path — a shim there is a second face (R-3028)",
+  ["sched.ts", "sched.mjs", "schedule.example.cron", "test_sched.ts"].map((f) => existsSync(join(import.meta.dir, f))),
+  [false, false, false, false]);
+
+// ─── 8. the write and its outcome (spec §3: the two faults leg 1653 journalled) ──────────────
+// The truth table proves the decisions; the source-shape pair under it proves the ticker makes them, and
+// every grep there carries a control that reads the opposite answer when the token is gone.
+{
+  const flat = "chat/tabith";
+  // The three states the shipped seat's predicate has, in the module that used to have none of them.
+  const off = S.writeTarget({ room: "tabith", nick: "dispatch", senderTopic: false });
+  const on = S.writeTarget({ room: "tabith", nick: "dispatch", senderTopic: true });
+  // `topicLeaf` STRIPS what it cannot use rather than refusing, so an empty leaf needs a nick with nothing
+  // safe in it at all — a name that still yields "snowman" is a leaf, and testing that one proves nothing.
+  const noLeaf = S.writeTarget({ room: "tabith", nick: "\u2603\u2744\u2602", senderTopic: true });
+  check("the setting OFF still writes the flat room topic — the shipped default, not a private one", [off.topic, on.topic], [flat, "chat/tabith/msg/dispatch"]);
+  check("…and the per-sender leaf is the room's OWN builder's shape, not a string this module assembled",
+    on.topic, `chat/${"tabith"}/msg/${"dispatch"}`);
+  check("a nick with nothing topic-leaf-safe in it falls back to the flat topic AND SAYS SO, the way index.ts does",
+    [noLeaf.topic === flat, /per-sender ACL does NOT apply/.test(noLeaf.why)], [true, true]);
+  check("NEGATIVE — no answer this function gives is a trailing-separator topic, which is a post nobody reads",
+    [off, on, noLeaf].map((x) => x.topic.endsWith("/")), [false, false, false]);
+  check("…and every answer names what a silence on that topic would mean (R-3034: the module must not run deaf)",
+    [off, on, noLeaf].map((x) => x.why.length > 20), [true, true, true]);
+  check("POSITIVE CONTROL for the topic predicate: a nick that IS leaf-safe is not the fallback case",
+    on.topic === flat, false);
+
+  const attempt = S.ledgerRow(morning, v(morning, {}), { nowMs: NOW, msgId: "dispatch-9-cc09cc", present: true });
+  const sent = S.deliveryRow(attempt, { ok: true, nowMs: NOW + 40 });
+  const failedRow = S.deliveryRow(attempt, { ok: false, nowMs: NOW + 40, reason: "no PUBACK for chat/tabith within 10000ms" });
+  const blank = S.deliveryRow(attempt, { ok: false, nowMs: NOW + 40, reason: "   " });
+  check("an attempt row is never a delivery: what the verdict writes says fired|late, never sent",
+    ["sent", "acked"].includes(attempt.outcome), false);
+  check("`sent` exists only on the answered write, and it keeps the fire it belongs to",
+    [sent.outcome, sent.job, sent.slot, sent.msgId, sent.to],
+    ["sent", attempt.job, attempt.slot, attempt.msgId, attempt.to]);
+  check("a refused or unanswered write is journalled `failed`, with the cause as the reason a test can read",
+    [failedRow.outcome, failedRow.reason.includes("no PUBACK")], ["failed", true]);
+  check("NEGATIVE — a failure with no words still says so, so a `failed` row can never be an empty cell",
+    blank.reason, "no reason recorded");
+  check("…and the reason is bounded, because a stack trace is not a ledger column",
+    S.deliveryRow(attempt, { ok: false, nowMs: NOW + 1, reason: "x".repeat(400) }).reason.length <= 200, true);
+  check("…and the transition never rewrites the attempt it follows — the file stays append-only",
+    [attempt.outcome, attempt.reason], ["fired", v(morning, {}).reason]);
+  check("the write is QoS 1 and the wait is bounded: a 3.1.1 denial answers with nothing at all",
+    [S.PUBLISH_QOS, S.PUBACK_WAIT_MS_DEFAULT > 0], [1, true]);
+}
+{
+  // Source-shape halves of the same pair: the truth table above proves the decisions, these prove the
+  // ticker actually makes them, and each has a control that reads the opposite answer when the token goes.
+  const has = (re: RegExp) => re.test(tool);
+  check("the ticker asks the room's OWN per-sender predicate which topic it writes — the setting R-3034 says it ignored",
+    has(/senderTopicEnabled\(/) && has(/S\.writeTarget\(/), true);
+  check("POSITIVE CONTROL for that grep: the same predicate calls it absent when the token is not there",
+    /senderTopicEnabledNeverCalled\(/.test(tool), false);
+  check("no publish leaves this process at QoS 0 or unawaited — every one goes through the PUBACK wait",
+    [/client\.publish\(/.test(tool), /client\.publishAsync\(`chat\/`/.test(tool), has(/qos: S\.PUBLISH_QOS/)],
+    [false, false, true]);
+  check("the fire's terminal row is written AFTER the publish and the attempt row BEFORE it",
+    tool.indexOf("ledgerAppend(isFire") < tool.indexOf("await publish(S.firedMessage") &&
+      tool.indexOf("await publish(S.firedMessage") < tool.indexOf("S.deliveryRow({ ...row, msgId: id }, { ok: true"),
+    true);
+  check("…and the refusal path journals `failed`, not a silence",
+    has(/deliveryRow\(\{ \.\.\.row, msgId: id \}, \{ ok: false/), true);
+  check("the presence beat is awaited like any other post, and a beat that stops answering is said once",
+    [/await beat\(\)/.test(tool), /beatLost/.test(tool)], [true, true]);
+  check("the module REFUSES to start when its own presence write is unanswered — no pretty, deaf ticker",
+    [/DISPATCH_REFUSED the broker did not answer/.test(tool), /process\.exit\(2\)/.test(tool)], [true, true]);
+  check("POSITIVE CONTROL: that same pair of greps is false about a file that only logs",
+    [/DISPATCH_REFUSED the broker did not answer/.test("console.log('hi')"), /process\.exit\(2\)/.test("console.log('hi')")],
+    [false, false]);
+  check("…and the start line names the topic it will write, before the first fire rather than after the last miss",
+    has(/writing \$\{WRITE\.topic\}/), true);
+}
 
 // ─── 8. THE ACK SENDER: the topic leaf is the author, never the payload (leg 1762) ──────────────
 // A seat publishes a receipt TWICE (`index.ts`: the flat `_ctl` copy, and a retained copy pinned under
@@ -393,11 +525,14 @@ const retAfterNoLeaf = tool.indexOf("return;", noLeafAt);
 const conflictAt = tool.indexOf("authorship conflict");
 const clearAt = tool.indexOf("inflight.delete(o.id)");
 const ackedAt = tool.indexOf('outcome: "acked"');
+// These two cells read the module's own identity name. R-3030 retired the `sched` family from this
+// surface, so the predicate — the sender the TOPIC named goes into the ledger, never the payload's word —
+// is asserted against `dispatchNick`, the name this module actually carries.
 check("the daemon reads the sender off the TOPIC and puts THAT in the ledger, not the payload's word",
-  [senderAt > -1, /ackPayload\(o\.id, sender, schedNick/.test(tool), /ackPayload\(o\.id, o\.by/.test(tool)],
+  [senderAt > -1, /ackPayload\(o\.id, sender, dispatchNick/.test(tool), /ackPayload\(o\.id, o\.by/.test(tool)],
   [true, true, false]);
 check("POSITIVE CONTROL these greps read a real file: the same predicates see the shape they are aimed at",
-  [tool.includes("nickFromAckTopic"), tool.includes("schedNick")], [true, true]);
+  [tool.includes("nickFromAckTopic"), tool.includes("dispatchNick")], [true, true]);
 check("a receipt with no sender leaf returns BEFORE the ledger write and BEFORE the in-flight clear",
   [noLeafAt > senderAt, retAfterNoLeaf > noLeafAt, retAfterNoLeaf < clearAt, retAfterNoLeaf < ackedAt],
   [true, true, true, true]);

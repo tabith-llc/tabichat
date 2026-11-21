@@ -42,6 +42,19 @@ BUN="${BUN:-$HOME/.bun/bin/bun}"
 
 # ORDER IS THE POINT: dependencies first, the importer last.
 EXT="${EXT:-tabichat}"
+# THE SHAPE OF AN ARM, and every default below is the shipped extension's shape.
+#   LOADCHECK_SUBDIR  empty = the probe is one flat set of files, which is what an arm that imports only
+#                     its own directory has always needed. An arm that imports an INSTALLED SIBLING sets
+#                     this to its own name so the probe mirrors `extensions/<name>/` — see load_check_tree.
+#   LOADCHECK_SIBLINGS modules this arm reaches into a sibling extension directory, named as
+#                     `<ext>/<file>` relative to `extensions/`; the probe carries them so the graph loads.
+#   LOADCHECK_EXPORT  the export the probe asserts is a function: `default` for a pi extension factory,
+#                     the named entry a daemon module exposes for an arm that has no pi entry at all.
+#   BUILD_ENTRY       the file `bun build` walks for syntax and the module graph.
+LOADCHECK_SUBDIR=""
+LOADCHECK_SIBLINGS=()
+LOADCHECK_EXPORT="default"
+BUILD_ENTRY="index.ts"
 case "$EXT" in
   tabichat)
     # broker.ts sits AFTER laneadmin.ts because that is the direction it imports, and the rule of
@@ -112,7 +125,36 @@ case "$EXT" in
     LOADCHECK=(index.ts)
     GATES=(test_fsgate.ts)
     ;;
-  *) printf 'unknown EXT: %s (expected tabichat or fs-gate)\n' "$EXT" >&2; exit 2 ;;
+  tabichat-dispatch)
+    # R-3028 ships the scheduler as an add-on module; R-3030 names the entity `dispatch`, with no
+    # compatibility alias, inside the same move. It is a DAEMON, not a pi extension: pi discovers
+    # `extensions/*/index.ts` (pi's docs/extensions.md, Extension Locations), and this directory carries no
+    # index.ts on purpose, because nothing in it is loaded into a session — a customer runs it.
+    # The FILES list keeps the rule every arm keeps: dependencies first, the importer last. package.json
+    # ships because `bun install --cwd ~/.pi/agent/extensions/tabichat-dispatch` is how the module gets its
+    # own `mqtt`, the same way the tabichat extension gets hers.
+    FILES=(package.json dispatch.ts dispatch.mjs dispatch.example.cron)
+    # The member the probe EXECUTES is the decision module, not the ticker, and the reason is physical:
+    # dispatch.mjs's top level resolves a broker and exits 2 when none answers, so importing it in a probe
+    # proves nothing about a tree and everything about the operator's environment. dispatch.ts is the half
+    # whose graph can load with no broker, and it is the half that owns every verdict the wire carries.
+    # What this arm's load-check therefore does NOT prove is said rather than implied: it does not execute
+    # the daemon. The daemon's own import edges are walked by `bun build` above (BUILD_ENTRY), and its
+    # siblings are the tabichat arm's ship set, guarded here by the sibling copy below refusing when the
+    # neighbour is not installed.
+    LOADCHECK=(dispatch.ts)
+    LOADCHECK_SUBDIR="$EXT"
+    # All FOUR of the daemon's cross-arm import edges, not the two the decision module happens to need:
+    # dispatch.mjs reaches ../tabichat/broker.ts and ../tabichat/tlsopts.ts as well (F-1775-b). A neighbour
+    # missing one of these used to load-check `load ok` and then die on its first real invocation with
+    # `Cannot find module '../tabichat/broker.ts'` — `bun build` walks the SOURCE tree, where every sibling
+    # exists, so it can never answer the installed-tree question this probe is for.
+    LOADCHECK_SIBLINGS=(tabichat/mention.ts tabichat/roommsg.ts tabichat/broker.ts tabichat/tlsopts.ts)
+    LOADCHECK_EXPORT=dispatchVerdict
+    BUILD_ENTRY=dispatch.mjs
+    GATES=(test_dispatch.ts)
+    ;;
+  *) printf 'unknown EXT: %s (expected tabichat, fs-gate or tabichat-dispatch)\n' "$EXT" >&2; exit 2 ;;
 esac
 # tabichat#13: three repo-level checks join the gate stage, appended here rather than folded into the
 # two array literals above. Both arms get them — each one reads the repository (the provider-error
@@ -149,12 +191,11 @@ GATES+=(test_sink_guard.ts)
 # because the claim it measures (a room line that reaches the socket also reaches the author's own
 # journal) is not observable from a source-shape cell. GATES, not PHYSICAL: no broker, no fixture.
 GATES+=(test_hold_journal.ts)
-# leg 1651: the scheduler gate joins the stage for the census reason again, appended in the same shape
-# so test_deploy_closure.ts keeps reading the `GATES=(…)` literal it pins by exact text. It is GATES and
-# not PHYSICAL because every decision it holds takes the clock as a number and the lock as a file in
-# its own scratch directory: no broker, no fixture, no terminal — which is also how the bar that the
-# lock must work on one box WITHOUT the room gets proved rather than asserted.
-GATES+=(test_sched.ts)
+# leg 1677: `test_sched.ts` leaves this list because the thing it gates is no longer a core tree tool. It
+# reads the same 92+ cells, renamed, and it is registered in the `tabichat-dispatch)` arm beside the module
+# it gates — which is what R-3028 asked for and what `fs-gate` already does. The reason it stays GATES and
+# not PHYSICAL is unchanged: every decision it holds takes the clock as a number and the lock as a file in
+# its own scratch directory, no broker, no fixture, no terminal.
 TARGET="${TARGET:-$HOME/.pi/agent/extensions/$EXT}"
 SRC="$BASE/extensions/$EXT"
 
@@ -517,9 +558,9 @@ if [ "$gates" = 1 ]; then
   fi
   say "gate: bun build (syntax + module graph)"
   (cd "$BASE" && "$BUN" build --target=bun --outdir "$(mktemp -d)" \
-      "$SRC/index.ts" \
+      "$SRC/$BUILD_ENTRY" \
       --external @earendil-works/pi-ai --external @earendil-works/pi-coding-agent \
-      --external mqtt >/dev/null) || die "index.ts does not build"
+      --external mqtt >/dev/null) || die "$BUILD_ENTRY does not build"
 else
   # The sentence is chosen by which action asked for the skip. `--no-gates` on a deploy is a rehearsal and
   # says so; `--loadcheck` never meant to deploy at all, and telling it that its gates were skipped would
@@ -591,8 +632,22 @@ probe_bare_specifiers() { # prints "<file> <specifier>" for each quoted module s
   done
 }
 
-load_check_tree() { # $1 = a directory holding the FILES set; $2 = which stage of the deploy this is, said back on refusal
+load_check_tree() { # $1 = dir holding the FILES set; $2 = which stage this is, said back on refusal; $3 = the extensions/ dir the sibling arms live in (default: $1's parent)
+  # TWO declarations, on purpose: bash expands every word of a `local` list before it assigns any of them,
+  # so with `$3` absent the old one-liner ran `dirname "$dir"` while `$dir` was still unset — under
+  # `set -u` that printed an unbound-variable error and left `siblingbase` empty, which made the documented
+  # read-only `--loadcheck DIR` action refuse a COMPLETE tree (F-1775-a). Declaring `siblingbase` after the
+  # line that sets `dir` makes the default mean what it says. The deploy path passes three arguments and was
+  # never affected.
   local dir="$1" what="$2" out m bare
+  local siblingbase="${3:-$(dirname "$dir")}"
+  local probe_root s d
+  # A MIRRORED PROBE, for an arm that imports an installed sibling. Flattened, `../tabichat/mention.ts`
+  # from that arm's own module resolves one level ABOVE the probe — into whatever the host keeps there —
+  # which is the silent pass this function's hermeticity half exists to refuse. So an arm that names
+  # LOADCHECK_SUBDIR is staged as `probe/<name>/…` beside `probe/<sibling-ext>/…`, the layout it will meet
+  # in `~/.pi/agent/extensions/`. With LOADCHECK_SUBDIR empty (both shipped extension arms) every path
+  # below is the flat one it always was, and each sibling loop below runs zero times.
   command -v "$BUN" >/dev/null 2>&1 || die "bun not found at $BUN — the shipped set cannot be load-checked"
   [ -d "$dir" ] || die "load-check tree $dir does not exist — $what: the check cannot run against nothing"
   # An empty array here is not an empty run: it is a check that never happened, and it prints as green.
@@ -603,28 +658,49 @@ load_check_tree() { # $1 = a directory holding the FILES set; $2 = which stage o
   [ "${#LOADCHECK[@]}" -gt 0 ] || die "LOADCHECK is empty ($what) — the array that must be load-checked holds nothing, so the tree was never executed"
   loadcheck_probe="$(mktemp -d "${TMPDIR:-/tmp}/tabichat-loadcheck.XXXXXX")" \
     || die "could not make a probe directory — the load-check did not run"
+  probe_root="$loadcheck_probe"
+  if [ -n "$LOADCHECK_SUBDIR" ]; then
+    probe_root="$loadcheck_probe/$LOADCHECK_SUBDIR"
+    mkdir -p "$probe_root" || { rm -rf "$loadcheck_probe"; loadcheck_probe=""; die "could not make the mirrored probe directory $probe_root — the load-check did not run"; }
+  fi
   for m in "${FILES[@]}"; do
     if [ ! -f "$dir/$m" ]; then
       printf '%s\n' "  $dir has no $m" >&2
       rm -rf "$loadcheck_probe"; loadcheck_probe=""
       die "$m is not in the tree being checked ($what), so the shipped set is short and nothing was load-checked"
     fi
-    if ! cp -p "$dir/$m" "$loadcheck_probe/$m"; then
+    if ! cp -p "$dir/$m" "$probe_root/$m"; then
       rm -rf "$loadcheck_probe"; loadcheck_probe=""
       die "could not copy $dir/$m into the probe — the load-check did not run"
     fi
   done
+  # THE SIBLING MODULES, read from the extensions directory that sits BESIDE the tree under test: the
+  # repo's own `src/extensions/` at the staged call, the customer's `~/.pi/agent/extensions/` at the
+  # destination call. A missing sibling is not a skip — it is this arm refusing to install on a box that
+  # does not have the extension it speaks through, in words that name what to run first.
+  for s in ${LOADCHECK_SIBLINGS[@]+"${LOADCHECK_SIBLINGS[@]}"}; do
+    d="$loadcheck_probe/$(dirname -- "$s")"
+    if [ ! -f "$siblingbase/$s" ]; then
+      rm -rf "$loadcheck_probe"; loadcheck_probe=""
+      die "$s is not installed beside $dir ($what) — this arm imports its room primitives from that extension, so deploy EXT=${s%%/*} first"
+    fi
+    mkdir -p "$d" || { rm -rf "$loadcheck_probe"; loadcheck_probe=""; die "could not make $d — the load-check did not run"; }
+    if ! cp -p "$siblingbase/$s" "$d/$(basename -- "$s")"; then
+      rm -rf "$loadcheck_probe"; loadcheck_probe=""
+      die "could not copy $siblingbase/$s into the probe — the load-check did not run"
+    fi
+  done
   # The three externals, stubbed at LOAD time only — the same shapes tools/test_renewal_realm.ts writes.
   # Kept here rather than borrowed from that harness because a deploy guard must not depend on a test file.
-  cat > "$loadcheck_probe/pi-ai.ts" <<'STUB_AI'
+  cat > "$probe_root/pi-ai.ts" <<'STUB_AI'
 const T = new Proxy(function () {}, { get: () => T, apply: () => ({ type: "object" }) });
 export const Type = T;
 STUB_AI
-  cat > "$loadcheck_probe/pi-ca.ts" <<'STUB_CA'
+  cat > "$probe_root/pi-ca.ts" <<'STUB_CA'
 export const defineTool = (t) => t;
 export const isToolCallEventType = () => false;
 STUB_CA
-  cat > "$loadcheck_probe/mqtt.ts" <<'STUB_MQ'
+  cat > "$probe_root/mqtt.ts" <<'STUB_MQ'
 const clients = [];
 export const connectCalls = () => clients.length;
 const factory = {
@@ -653,35 +729,52 @@ STUB_MQ
   # tree for a host reason — the same class on the opposite side. Today only `index.ts` carries any of
   # the three (each token counted once across the 13 names, zero in the other twelve), so widening this
   # changes no current behaviour; it makes the guarantee structural instead of incidental.
-  for m in "${FILES[@]}"; do
+  # The rewrite and the scan run over the arm's own members AND the sibling copies: a bare specifier in a
+  # module the probe reaches has to be stubbed wherever it sits, or this machine answers for the tree.
+  PROBE_MEMBERS=()
+  for m in "${FILES[@]}"; do PROBE_MEMBERS+=("$probe_root/$m"); done
+  for s in ${LOADCHECK_SIBLINGS[@]+"${LOADCHECK_SIBLINGS[@]}"}; do PROBE_MEMBERS+=("$loadcheck_probe/$s"); done
+  for p in "${PROBE_MEMBERS[@]}"; do
     if ! sed -E -e 's#(from|import)([[:space:]]*)(\(?)["'"'"']@earendil-works/pi-ai["'"'"']#\1\2\3"./pi-ai.ts"#g' \
                  -e 's#(from|import)([[:space:]]*)(\(?)["'"'"']@earendil-works/pi-coding-agent["'"'"']#\1\2\3"./pi-ca.ts"#g' \
                  -e 's#(from|import)([[:space:]]*)(\(?)["'"'"']mqtt["'"'"']#\1\2\3"./mqtt.ts"#g' \
-            "$loadcheck_probe/$m" > "$loadcheck_probe/$m.rewritten"; then
+            "$p" > "$p.rewritten"; then
       rm -rf "$loadcheck_probe"; loadcheck_probe=""
-      die "could not rewrite the package specifiers in $m ($what) — the load-check did not run"
+      die "could not rewrite the package specifiers in $p ($what) — the load-check did not run"
     fi
-    if ! mv -f "$loadcheck_probe/$m.rewritten" "$loadcheck_probe/$m"; then
+    if ! mv -f "$p.rewritten" "$p"; then
       rm -rf "$loadcheck_probe"; loadcheck_probe=""
-      die "could not install the rewritten $m into the probe ($what) — the load-check did not run"
+      die "could not install the rewritten $p into the probe ($what) — the load-check did not run"
     fi
   done
   # HERMETICITY, asserted BEFORE anything is imported. Anything the scan still finds is a package the probe
   # has no stub for, and the only thing that can answer it is this machine — which would make a green line a
   # statement about the host. The refusal names the file and the specifier so the next person knows what to
   # stub, and `moved=0` because this runs before the move loop.
-  bare=$(probe_bare_specifiers "$loadcheck_probe" || true)
+  scan_dirs=("$probe_root")
+  for s in ${LOADCHECK_SIBLINGS[@]+"${LOADCHECK_SIBLINGS[@]}"}; do scan_dirs+=("$loadcheck_probe/$(dirname -- "$s")"); done
+  bare=""
+  local scan
+  for d in "${scan_dirs[@]}"; do
+    scan=$(probe_bare_specifiers "$d" || true)
+    if [ -n "$scan" ]; then
+      bare="${bare}${bare:+
+}$scan"
+    fi
+  done
   if [ -n "$bare" ]; then
     printf '%s\n' "$bare" | sed 's/^/    no stub for: /' >&2
     rm -rf "$loadcheck_probe"; loadcheck_probe=""
     die "the load-check probe is not hermetic ($what): the shipped set reaches a package specifier the probe does not stub, so a pass here would be the host's answer, not the tree's. Files and specifiers are listed above — add the stub in load_check_tree, or import it relatively and carry it in FILES."
   fi
-  say "  probe hermetic: ${#FILES[@]} member(s) copied and rewritten, no package specifier left outside ./ ../ node: ($what)"
+  say "  probe hermetic: ${#FILES[@]} member(s) + ${#LOADCHECK_SIBLINGS[@]} sibling(s) copied and rewritten, no package specifier left outside ./ ../ node: ($what)"
   for m in "${LOADCHECK[@]}"; do
     # The capture sits inside `if` because a bare failing assignment under set -e ends the script before
     # the refusal can print — the trap the block this replaces recorded, and it still applies here.
-    if out=$(TABICHAT_LOAD_TARGET="$loadcheck_probe/$m" "$BUN" -e 'const M = await import(process.env.TABICHAT_LOAD_TARGET); if (typeof M.default !== "function") { console.error("loads but exports no default function"); process.exit(1); }' 2>&1); then
-      say "  load ok  : $m (the shipped set executes, default export present; tree checked: $dir)"
+    # The export the probe asks for belongs to the arm: `default` is a pi extension's factory, and an arm
+    # with no pi entry names the function its daemon actually calls, so the assertion still bites.
+    if out=$(TABICHAT_LOAD_TARGET="$probe_root/$m" TABICHAT_LOAD_EXPORT="$LOADCHECK_EXPORT" "$BUN" -e 'const M = await import(process.env.TABICHAT_LOAD_TARGET); const k = process.env.TABICHAT_LOAD_EXPORT; if (typeof M[k] !== "function") { console.error("loads but exports no " + k + " function"); process.exit(1); }' 2>&1); then
+      say "  load ok  : $m (the shipped set executes, $LOADCHECK_EXPORT export present; tree checked: $dir)"
     else
       printf '%s\n' "$out" | sed 's/^/    /' >&2
       rm -rf "$loadcheck_probe"; loadcheck_probe=""
@@ -725,7 +818,7 @@ for f in "${FILES[@]}"; do cp -p "$SRC/$f" "$stage/$f"; done
 # first, so a refusal leaves $TARGET exactly as it was. The post-move check below stays, because #12 asks
 # for what landed to be executed and not only compared; `cmp -s` proves the two trees are identical, so
 # neither half is decoration.
-load_check_tree "$stage" "the staged tree, checked before anything was published"
+load_check_tree "$stage" "the staged tree, checked before anything was published" "$BASE/extensions"
 
 for f in "${FILES[@]}"; do
   if [ -f "$TARGET/$f" ] && cmp -s "$stage/$f" "$TARGET/$f"; then
@@ -776,7 +869,7 @@ command -v "$BUN" >/dev/null 2>&1 || die "bun not found at $BUN — the deployed
 # Nothing here is skipped for want of a derivation: bun missing, the probe directory missing, an empty FILES
 # or LOADCHECK array, a shipped name missing, a rewrite that fails, a specifier with no stub, or a load that
 # fails each refuse in their own words.
-load_check_tree "$TARGET" "the published destination"
+load_check_tree "$TARGET" "the published destination" "$(dirname "$TARGET")"
 
 say "deployed set complete and identical: ${FILES[*]}"
 say "remember: lanes already running hold the PREVIOUS code in memory. It loads on"

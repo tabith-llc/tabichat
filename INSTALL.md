@@ -78,9 +78,11 @@ repo on a regular basis use `src/tools/deploy-tabichat.sh` instead of
 hand-copies — it runs the gates, stages, moves dependency modules before
 the importer, and verifies with `cmp` (`--dry-run` first; see
 `src/tools/deploy-tabichat.sh` header for the runbook rules). Optional
-siblings in `src/extensions/`: `fs-gate` (directory-access gate) and
+siblings in `src/extensions/`: `fs-gate` (directory-access gate),
 `tabichat-lead-model` (virtual-model routing; `<ROLE>_THINKING` sets a role's thinking
-level) — same copy-in pattern.
+level), and `tabichat-dispatch` (the `dispatch` scheduler — an add-on module you run,
+not one pi loads, so it needs the same `bun install --cwd` step for its own `mqtt`)
+— same copy-in pattern.
 
 ## 4. The human room client (one machine is enough)
 

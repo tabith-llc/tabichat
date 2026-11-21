@@ -506,11 +506,14 @@ the
 broker authenticates no one, so `by` is self-asserted (see the note under
 **Renewing a seat** about the same limit on admin requests).
 
-### Scheduled jobs: a timer posts a reminder, and a lane does the work
+### Scheduled jobs from `dispatch`: a timer posts a reminder, and a lane does the work
 
-`src/tools/sched.mjs` is a crontab that speaks your room. It reads a schedule
+`src/extensions/tabichat-dispatch/dispatch.mjs` is a crontab that speaks your
+room — an add-on module beside the extension, installed the way `fs-gate` is, and
+named `dispatch` because that is the seat it takes on the room. It reads a schedule
 file, works out what each job is due for, and posts a message addressed to the
-lane you named. Run `bun src/tools/sched.mjs --check` first: it validates the
+lane you named. Run `bun src/extensions/tabichat-dispatch/dispatch.mjs --check`
+first: it validates the
 file and prints every job's next fire in UTC, with no broker and no network, and
 exits non-zero on a line it cannot accept. Start it without `--check` and it
 keeps ticking, one line in the room per fire.
@@ -553,21 +556,43 @@ a daylight-saving change; the UTC instant is what `--check` echoes back and what
 the history table records. A zone name that is not an IANA name is a refusal,
 because a fallback to the box's own clock is how one Friday becomes two.
 
-The scheduler is a seat like any other: nick `scheduler` (`MQTT_SCHED_NICK`), a
+`dispatch` is a seat like any other: nick `dispatch` (`MQTT_DISPATCH_NICK`), a
 presence beat, a last-will that says offline, and the same post cap. It never
-steers a lane mid-turn. **What it posts is a reminder, not a dispatch** — the
-assigned lane carries the duty because whoever runs the fleet dispatched it, and
-no timer changes that.
+steers a lane mid-turn. **What it posts is a reminder, not an assignment** — the
+lane that carries the duty does so because whoever runs the fleet dispatched it,
+and no timer changes that.
+
+**A fire is not finished until the broker answers it.** Every post this module
+makes a ledger or a person relies on goes out at QoS 1 and is waited for, and each
+one is bounded by a clock rather than by the broker's courtesy, because a refusal
+on this protocol version answers with nothing at all. The ledger keeps the
+write-first discipline — a row goes down before the publish, so a crash mid-write
+leaves a trace — and then the row reaches its end: `sent` only on the broker's
+PUBACK, `failed` with the cause otherwise. A fire whose only state was ever
+`fired` is the thing this rule exists to make impossible.
+
+It writes the topic your broker grants it. With `MQTT_SENDER_TOPIC=1` it posts to
+its own leaf, `chat/<room>/msg/dispatch`, the same way a lane does when the broker
+is on the generated per-sender ACL; left off, it posts to the flat room topic, and
+says which of the two it chose on the start line, because a silent room means that
+topic and that identity. The nick has to be on the broker's roster for the leaf and
+the presence record to be writable at all — `docs/broker/README.md` is the runbook
+for that, and `dispatch` is a name like any other there. And if the broker does not
+answer the module's own presence write, it refuses to start (`exit 2`) instead of
+ticking at a room that cannot hear it.
 
 Nothing in it names a machine. The broker comes from your site config or
 `MQTT_URL` (it refuses when neither answers, like every other entry point), the
-room from `MQTT_ROOM`, and the state from `TABICHAT_SCHED_STATE` — with
-`TABICHAT_SCHED_FILE` for the schedule (point it at a file you track in git) and
-`TABICHAT_SCHED_LEDGER` for the fire history, one row per fire in `ledger.jsonl`.
-Defaults sit beside the room journal under your agent directory, never in a temp
-path: a schedule that dies on a reboot cannot be trusted to fire on a Friday.
+room from `MQTT_ROOM`, and the state from `TABICHAT_DISPATCH_STATE` — with
+`TABICHAT_DISPATCH_FILE` for the schedule (point it at a file you track in git) and
+`TABICHAT_DISPATCH_LEDGER` for the fire history, one row per fire in `ledger.jsonl`.
+The tick is `DISPATCH_TICK_S` and the zone `--check` prints its confirmations in is
+`DISPATCH_DISPLAY_TZ`. Defaults sit beside the room journal under your agent
+directory, never in a temp path: a schedule that dies on a reboot cannot be
+trusted to fire on a Friday.
 
-`src/tools/schedule.example.cron` is the worked example, and the checks for all of
-this are `src/tools/test_sched.ts`. The file-watcher half of intake jobs is not
-built yet: an `intake` line parses and holds with a reason that says so.
+`src/extensions/tabichat-dispatch/dispatch.example.cron` is the worked example, and
+the checks for all of this are `src/tools/test_dispatch.ts`. The file-watcher half
+of intake jobs is not built yet: an `intake` line parses and holds with a reason
+that says so.
 

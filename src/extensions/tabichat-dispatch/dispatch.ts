@@ -3,11 +3,11 @@
 // except in compliance with the License. You may obtain a copy of the License at the LICENSE
 // file in the repository root. SPDX-License-Identifier: BUSL-1.1
 /**
- * The scheduler's decisions: schedule parsing, the cron match, the per-entry missed-fire setting,
+ * The dispatch module's decisions: schedule parsing, the cron match, the per-entry missed-fire setting,
  * the authoring-time wall→UTC conversion, the job lock, the verdict, and the ledger row.
  *
- *   daemon  src/tools/sched.mjs      truth table  src/tools/test_sched.ts
- *   rulings B1–B6 of the scheduler answer set (ids O1342–O1349)
+ *   daemon  src/extensions/tabichat-dispatch/dispatch.mjs      truth table  src/tools/test_dispatch.ts
+ *   rulings B1–B6 of the dispatch answer set (ids O1342–O1349)
  *
  * Everything here that decides anything is a function of its arguments, in the `adminVerdict`
  * tradition (extensions/tabichat/laneadmin.ts): the clock arrives as a number, so no cell needs a
@@ -32,11 +32,12 @@
  * what the ledger records. Box-local time is read nowhere in this file.
  *
  * WHY NOTHING HERE NAMES A SITE (B4): no host name, no fleet path, no guest name. Locations come from
- * the caller (`sched.mjs`), which derives them from environment and the site config, and refuses when
+ * the caller (`dispatch.mjs`), which derives them from environment and the site config, and refuses when
  * neither answers. The gate greps this file for the banned tokens and asserts the hit list is empty.
  */
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { ALL_LANES, addressTokens, recipientField } from "../extensions/tabichat/mention.ts";
+import { ALL_LANES, addressTokens, recipientField } from "../tabichat/mention.ts";
+import { msgTopic } from "../tabichat/roommsg.ts";
 
 /** The two missed-fire settings an author may choose. Neither is a default: absence is refused. */
 export const MISSED_VALUES = ["asap", "skip"];
@@ -47,20 +48,20 @@ export const JOB_TYPES = ["cron", "intake"];
 export const LOCK_STALE_DEFAULT_S = 3600;
 /** A slot this far past due is not "due now", it was MISSED, and the entry's `missed` field decides. */
 export const DUE_GRACE_MS_DEFAULT = 90_000;
-/** The nick this scheduler speaks as (B3: a seat on the room, present and acked like any other). */
-export const SCHEDULER_NICK = "scheduler";
+/** The nick this module speaks as (B3: a seat on the room, present and acked like any other). */
+export const DISPATCH_NICK = "dispatch";
 /** The option keys a schedule line may carry. An unknown key is a refusal, never prompt text. */
 export const ENTRY_OPTIONS = ["id", "tz", "stale"];
 
-export const SCHED_EVENT = {
-  fired: "SCHED_FIRED",
-  late: "SCHED_LATE",
-  skipped: "SCHED_SKIP",
-  heldLock: "SCHED_HELD",
-  takeover: "SCHED_LOCK_TAKEOVER",
-  offline: "SCHED_OFFLINE",
-  refused: "SCHED_REFUSED",
-  watcher: "SCHED_WATCHER_ABSENT",
+export const DISPATCH_EVENT = {
+  fired: "DISPATCH_FIRED",
+  late: "DISPATCH_LATE",
+  skipped: "DISPATCH_SKIP",
+  heldLock: "DISPATCH_HELD",
+  takeover: "DISPATCH_LOCK_TAKEOVER",
+  offline: "DISPATCH_OFFLINE",
+  refused: "DISPATCH_REFUSED",
+  watcher: "DISPATCH_WATCHER_ABSENT",
 };
 
 /** The fire-history table's columns, in order. One JSON object per line carries exactly these keys. */
@@ -520,7 +521,7 @@ export interface Verdict {
  * box slept through is settled by `missed` — `asap` fires late and calls itself late, `skip` posts the
  * skip and waits for its next fire.
  */
-export const schedVerdict = (o: {
+export const dispatchVerdict = (o: {
   entry: SchedEntry;
   nowMs: number;
   dueMs: number | null;
@@ -534,17 +535,17 @@ export const schedVerdict = (o: {
     return {
       fire: false,
       hold: true,
-      event: SCHED_EVENT.watcher,
+      event: DISPATCH_EVENT.watcher,
       reason: "the intake watcher is not shipped — this entry is read and held, not dropped",
     };
   if (o.acquired.kind === "held")
-    return { fire: false, hold: true, event: SCHED_EVENT.heldLock, reason: o.acquired.why };
+    return { fire: false, hold: true, event: DISPATCH_EVENT.heldLock, reason: o.acquired.why };
   const tookOver = o.acquired.kind === "took-over";
   if (!o.targetPresent)
     return {
       fire: false,
       hold: true,
-      event: SCHED_EVENT.offline,
+      event: DISPATCH_EVENT.offline,
       tookOver,
       reason: `${e.to} is not present on the presence topic — recorded not-delivered, not pending`,
     };
@@ -556,7 +557,7 @@ export const schedVerdict = (o: {
       return {
         fire: false,
         hold: false,
-        event: SCHED_EVENT.skipped,
+        event: DISPATCH_EVENT.skipped,
         slot: iso(o.dueMs),
         lateMs,
         tookOver,
@@ -565,7 +566,7 @@ export const schedVerdict = (o: {
     return {
       fire: true,
       hold: false,
-      event: tookOver ? SCHED_EVENT.takeover : SCHED_EVENT.late,
+      event: tookOver ? DISPATCH_EVENT.takeover : DISPATCH_EVENT.late,
       slot: iso(o.dueMs),
       lateMs,
       tookOver,
@@ -575,14 +576,22 @@ export const schedVerdict = (o: {
   return {
     fire: true,
     hold: false,
-    event: tookOver ? SCHED_EVENT.takeover : SCHED_EVENT.fired,
+    event: tookOver ? DISPATCH_EVENT.takeover : DISPATCH_EVENT.fired,
     slot: iso(o.dueMs),
     tookOver,
     reason: "due",
   };
 };
 
-/** What a fired job puts in the room: a reminder with its origin re-readable, never a dispatch. */
+/**
+ * What a fired job puts in the room: a reminder with its origin re-readable, never a dispatch.
+ *
+ * The sentence keeps the words "scheduled reminder" while the SENDER is `dispatch` (R-3030 names the
+ * entity, and the entity's name rides the payload's nick and the room's rendering of it). The line itself
+ * is the reason: this tree's own negative cell refuses a fired line that says it dispatches anybody, and a
+ * rename that put the entity word in that position would read as the assignment the timer is barred from
+ * making (root §11 — a timer posts a reminder and a lane still needs a spec path).
+ */
 export const firedMessage = (e: SchedEntry, v: Verdict): string => {
   const late = v.lateMs ? `late by ${Math.round(v.lateMs / 1000)}s (was due ${v.slot})` : `due ${v.slot}`;
   return `scheduled reminder — job ${e.id}, ${late}: ${e.text}`;
@@ -590,7 +599,70 @@ export const firedMessage = (e: SchedEntry, v: Verdict): string => {
 
 /** The line a takeover puts on the room, so a job stopped by a dead holder says so out loud. */
 export const takeoverMessage = (e: SchedEntry, a: { kind: "took-over"; why: string }): string =>
-  `${SCHED_EVENT.takeover} — job ${e.id}: ${a.why}; this fire takes the lock`;
+  `${DISPATCH_EVENT.takeover} — job ${e.id}: ${a.why}; this fire takes the lock`;
+
+// ─── the write, and what the broker said back ─────────────────────────────────────────────────
+/**
+ * The QoS every post this module makes a ledger or a human relies on is published at.
+ *
+ * QoS 0 is a handoff, not a delivery: `publishAsync` resolves when the bytes reach the socket, so a
+ * broker-side refusal or drop is unobservable and the tool calls the fire done. A journal that claims a
+ * verdict has to be answered by the broker, which for a 3.1.1 session is a PUBACK. (Leg 1679 measured the
+ * consequence at the shipped face: four fires journalled `fired`, zero lines in the room, no error
+ * anywhere — the ACL refused the topic and QoS 0 never asked.)
+ */
+export const PUBLISH_QOS = 1;
+/**
+ * How long a QoS-1 publish waits for its PUBACK before the fire is journalled `failed`. A denied write on
+ * this protocol version answers with NOTHING, so the wait has to be bounded by a clock rather than by the
+ * broker's courtesy; a hung await would stop the ticker and a tick that stopped quietly is the failure
+ * this module exists to make visible.
+ */
+export const PUBACK_WAIT_MS_DEFAULT = 10_000;
+
+/** The two outcomes a publish can reach. Neither is a seat's ack — that row is the `acked` one. */
+export const DELIVERY = { sent: "sent", failed: "failed" };
+
+/**
+ * Which topic a post leaves on, decided the way the shipped seat decides it (R-3034: the module obeys the
+ * per-sender contract it used to ignore). `senderTopic` arrives as a boolean so the cell needs no env and
+ * no broker; the caller reads it from `senderTopicEnabled(process.env)`, the same predicate index.ts uses.
+ *
+ * The `why` is not decoration: it is the sentence the module prints at start so an operator can see, BEFORE
+ * the first fire, which topic it is writing and what a refusal on that topic would mean.
+ */
+export const writeTarget = (o: { room: string; nick: string; senderTopic: boolean }): { topic: string; why: string } => {
+  const flat = `chat/${o.room}`;
+  if (!o.senderTopic)
+    return {
+      topic: flat,
+      why: `the flat room topic; a broker on the generated per-sender ACL grants no write here, so a silent room means THIS topic and this identity`,
+    };
+  const leaf = msgTopic(o.room, o.nick);
+  if (!leaf)
+    return {
+      topic: flat,
+      why: `the flat room topic INSTEAD of the per-sender leaf, because nick "${o.nick}" has no topic-leaf-safe form — the per-sender ACL does NOT apply to these posts`,
+    };
+  return { topic: leaf, why: `the per-sender leaf, which is the topic a generated ACL grants to the identity that wrote it` };
+};
+
+/**
+ * The row that says what the BROKER did with a publish, appended after the attempt row it belongs to.
+ * The attempt row keeps its write-first place (the failure worth recording is work nobody saw); what no
+ * longer exists is a fire whose only state was ever `fired`. `sent` appears on a PUBACK and nowhere else.
+ */
+export const deliveryRow = (
+  base: LedgerRow,
+  o: { ok: boolean; nowMs: number; reason?: string },
+): LedgerRow => ({
+  ...base,
+  utc: iso(o.nowMs),
+  outcome: o.ok ? DELIVERY.sent : DELIVERY.failed,
+  reason: o.ok
+    ? "broker acknowledged the write (PUBACK)"
+    : (String(o.reason ?? "").trim() || "no reason recorded").slice(0, 200),
+});
 
 // ─── the fire-history table ─────────────────────────────────────────────────────────────────
 export interface LedgerRow {
@@ -612,7 +684,7 @@ export const ledgerRow = (
   utc: iso(o.nowMs),
   job: e.id,
   slot: v.slot ?? "",
-  outcome: v.fire ? (v.lateMs ? "late" : "fired") : v.hold ? "held" : v.event === SCHED_EVENT.skipped ? "skipped" : "none",
+  outcome: v.fire ? (v.lateMs ? "late" : "fired") : v.hold ? "held" : v.event === DISPATCH_EVENT.skipped ? "skipped" : "none",
   reason: v.reason,
   msgId: o.msgId ?? "",
   to: e.to,

@@ -3,12 +3,12 @@
 // Licensed under the Business Source License 1.1 (the "License"); you may not use this file
 // except in compliance with the License. You may obtain a copy of the License at the LICENSE
 // file in the repository root. SPDX-License-Identifier: BUSL-1.1
-// tabichat scheduler — a crontab that posts reminders into the room.
+// tabichat dispatch — a crontab that posts reminders into the room.
 //
-//   bun src/tools/sched.mjs --check     validate the schedule file and print each job's next fire in
+//   bun src/extensions/tabichat-dispatch/dispatch.mjs --check     validate the schedule file and print each job's next fire in
 //                                       UTC. No broker, no network: this is the authoring gate, and it
 //                                       is the half that works on a box with the room down.
-//   bun src/tools/sched.mjs             run the ticker. Refuses without a broker, like every other
+//   bun src/extensions/tabichat-dispatch/dispatch.mjs             run the ticker. Refuses without a broker, like every other
 //                                       entry point: site config "mqttUrl" → MQTT_URL → exit 2, both
 //                                       doors named. There is no shipped default address.
 //
@@ -18,33 +18,33 @@
 // instruction from anything but its own schedule file — the payload of a job is authored in a tracked
 // file, by a person, and reviewed like one.
 //
-// IT SPEAKS AS A SEAT. The nick is `scheduler` (default; MQTT_SCHED_NICK moves it), it holds a
+// IT SPEAKS AS A SEAT. The nick is `dispatch` (default; MQTT_DISPATCH_NICK moves it), it holds a
 // retained presence beat with a last-will that says offline, it reads the room's presence records to
 // decide whether its addressee is there, and its posts answer to the same length cap as any other
 // sender. No special topic, no special authority.
 //
 // EVERY LOCATION IS DERIVED, never named — that is the site-agnostic ruling (B4). No host name, no
-// fleet path, no guest name appears in this file or in sched.mjs's two siblings, and the gate greps
+// fleet path, no guest name appears in this file or in dispatch.ts's two siblings, and the gate greps
 // for them rather than trusting the prose:
 //
-//   broker   resolveBrokerFromDisk()      room  MQTT_ROOM        nick  MQTT_SCHED_NICK
-//   state    TABICHAT_SCHED_STATE         file  TABICHAT_SCHED_FILE      ledger  TABICHAT_SCHED_LEDGER
-//   tick     SCHED_TICK_S                 zone  SCHED_DISPLAY_TZ         stale   per entry (`stale=`)
+//   broker   resolveBrokerFromDisk()      room  MQTT_ROOM        nick  MQTT_DISPATCH_NICK
+//   state    TABICHAT_DISPATCH_STATE    file  TABICHAT_DISPATCH_FILE   ledger  TABICHAT_DISPATCH_LEDGER
+//   tick     DISPATCH_TICK_S            zone  DISPATCH_DISPLAY_TZ      stale   per entry (`stale=`)
 //
 // The state directory defaults under the user's agent directory, beside the room journal's own default
 // (extensions/tabichat/roomlog.ts), and NEVER under a temp path: a schedule that dies on a reboot is a
-// schedule that cannot be trusted to fire on a Friday. Point TABICHAT_SCHED_FILE at a file you track in
+// schedule that cannot be trusted to fire on a Friday. Point TABICHAT_DISPATCH_FILE at a file you track in
 // git and the schedule state is reviewed, per installation.
 //
 // THE LOCK IS THE OVERLAP RULE (B1): a job's fire takes a per-job lock file before it publishes and
 // releases it after, so a second fire cannot start while the first is running. A lock left behind by a
-// dead holder is judged, and a takeover is announced on the room — see sched.ts, which owns both.
+// dead holder is judged, and a takeover is announced on the room — see dispatch.ts, which owns both.
 import { mkdirSync, appendFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import mqtt from "mqtt";
-import { resolveBrokerFromDisk } from "../extensions/tabichat/broker.ts";
-import { makePemReader, redactUrl, transportDecision } from "../extensions/tabichat/tlsopts.ts";
+import { resolveBrokerFromDisk } from "../tabichat/broker.ts";
+import { makePemReader, redactUrl, senderTopicEnabled, transportDecision } from "../tabichat/tlsopts.ts";
 import {
   PEER_STALE_AFTER_MS_DEFAULT,
   ackPayload,
@@ -61,18 +61,18 @@ import {
   presenceWild,
   roomPayload,
   topicLeaf,
-} from "../extensions/tabichat/roommsg.ts";
-import * as S from "./sched.ts";
+} from "../tabichat/roommsg.ts";
+import * as S from "./dispatch.ts";
 
 const env = process.env;
 const room = env.MQTT_ROOM ?? "tabith";
-const stateDir = env.TABICHAT_SCHED_STATE || join(homedir(), ".pi/agent/tabichat-scheduler", room);
-const scheduleFile = env.TABICHAT_SCHED_FILE || join(stateDir, "schedule.cron");
-const ledgerFile = env.TABICHAT_SCHED_LEDGER || join(stateDir, "ledger.jsonl");
+const stateDir = env.TABICHAT_DISPATCH_STATE || join(homedir(), ".pi/agent/tabichat-dispatch", room);
+const scheduleFile = env.TABICHAT_DISPATCH_FILE || join(stateDir, "schedule.cron");
+const ledgerFile = env.TABICHAT_DISPATCH_LEDGER || join(stateDir, "ledger.jsonl");
 const lockDir = join(stateDir, "locks");
-const schedNick = env.MQTT_SCHED_NICK || S.SCHEDULER_NICK;
-const displayTz = env.SCHED_DISPLAY_TZ || "UTC";
-const tickMs = (Number.parseInt(env.SCHED_TICK_S ?? "", 10) || 60) * 1000;
+const dispatchNick = env.MQTT_DISPATCH_NICK || S.DISPATCH_NICK;
+const displayTz = env.DISPATCH_DISPLAY_TZ || "UTC";
+const tickMs = (Number.parseInt(env.DISPATCH_TICK_S ?? "", 10) || 60) * 1000;
 const seq = { n: 0 };
 const BOOT = bootTag();
 const self = { boot: BOOT, pid: process.pid };
@@ -88,7 +88,7 @@ const selfFor = { boot: BOOT, pidAlive };
 
 const readSchedule = () => {
   if (!existsSync(scheduleFile))
-    return { ok: false, errors: [`no schedule file at ${scheduleFile} — point TABICHAT_SCHED_FILE at one, or create it`] };
+    return { ok: false, errors: [`no schedule file at ${scheduleFile} — point TABICHAT_DISPATCH_FILE at one, or create it`] };
   return S.parseSchedule(readFileSync(scheduleFile, "utf8"));
 };
 
@@ -104,7 +104,7 @@ const ledgerAppend = (row) => {
 if (process.argv.includes("--check")) {
   const got = readSchedule();
   if (!got.ok) {
-    for (const e of got.errors) console.log(`SCHED_REFUSED ${e}`);
+    for (const e of got.errors) console.log(`DISPATCH_REFUSED ${e}`);
     process.exit(2);
   }
   const now = Date.now();
@@ -121,14 +121,20 @@ if (!broker.ok) {
 }
 const TRANSPORT = transportDecision(broker.url, env, makePemReader((path) => readFileSync(path, "utf8")));
 if (TRANSPORT.mode === "refuse") {
-  // No socket, no plaintext fallback: a scheduler that quietly downgrades its own traffic is the
+  // No socket, no plaintext fallback: a daemon that quietly downgrades its own traffic is the
   // silent-downgrade class the transport rule forbids, in a process nobody is watching.
-  console.error(`sched: refusing to connect — ${(TRANSPORT.reasons ?? []).join(" | ") || "no reason recorded"}`);
+  console.error(`dispatch: refusing to connect — ${(TRANSPORT.reasons ?? []).join(" | ") || "no reason recorded"}`);
   process.exit(2);
 }
+// WHICH TOPIC a post leaves on, answered by the same predicate the shipped seat answers with. This module
+// used to write the flat room topic and had no reference to the setting at all, which is how four fires
+// journalled as done reached nobody: the generated per-sender ACL grants a writer its own leaf and nothing
+// flat (leg 1679). `MQTT_SENDER_TOPIC` is therefore read here, not assumed, and the answer is printed at
+// start so an operator sees the topic BEFORE the first fire rather than after the last missing line.
+const WRITE = S.writeTarget({ room, nick: dispatchNick, senderTopic: senderTopicEnabled(env) });
 const parsed = readSchedule();
 if (!parsed.ok) {
-  for (const e of parsed.errors) console.error(`SCHED_REFUSED ${e}`);
+  for (const e of parsed.errors) console.error(`DISPATCH_REFUSED ${e}`);
   process.exit(2);
 }
 mkdirSync(lockDir, { recursive: true });
@@ -151,34 +157,62 @@ const inflight = new Map(); // message id -> { job, slot }, so an ack can be jou
 
 const client = mqtt.connect(TRANSPORT.url, {
   ...(TRANSPORT.tls ?? {}),
-  clientId: `sched-${schedNick}-${BOOT}`,
+  clientId: `dispatch-${dispatchNick}-${BOOT}`,
   keepalive: 15,
   will: {
-    topic: presenceTopic(room, schedNick),
-    payload: JSON.stringify({ nick: schedNick, status: "offline", ts: Date.now() }),
+    topic: presenceTopic(room, dispatchNick),
+    payload: JSON.stringify({ nick: dispatchNick, status: "offline", ts: Date.now() }),
     qos: 1,
     retain: true,
   },
 });
 
+/**
+ * A publish this module is willing to make a claim from: QoS 1, and awaited. A 3.1.1 broker that refuses
+ * the write answers with NOTHING at all, so the wait is bounded by the module's own clock — the timeout IS
+ * the refusal, and it is journalled as one instead of becoming a quiet success.
+ */
+const publishAwaited = async (topic, payload, retain) => {
+  let timer = null;
+  try {
+    await Promise.race([
+      client.publishAsync(topic, payload, {
+        qos: S.PUBLISH_QOS,
+        ...(retain ? { retain: true } : {}),
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`no PUBACK for ${topic} within ${S.PUBACK_WAIT_MS_DEFAULT}ms — the broker did not accept the write`)),
+          S.PUBACK_WAIT_MS_DEFAULT,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+};
+
+/** The retained presence beat — a post the ledger of seats relies on, so it is waited for like any other. */
 const beat = () =>
-  client.publish(presenceTopic(room, schedNick), JSON.stringify({ nick: schedNick, status: "online", ts: Date.now() }), {
-    retain: true,
-  });
+  publishAwaited(
+    presenceTopic(room, dispatchNick),
+    JSON.stringify({ nick: dispatchNick, status: "online", ts: Date.now() }),
+    true,
+  );
 
 const present = (nick) => peerState(peers.get(nick), Date.now()) === "online";
 
 /** One post out of this process: recipient FIELD, id minted the way every seat mints one, cap honoured. */
-const mintId = () => msgId(schedNick, ++seq.n, BOOT);
+const mintId = () => msgId(dispatchNick, ++seq.n, BOOT);
 
 const publish = async (text, to, id) => {
   const cap = postMax(env.MQTT_POST_MAX);
-  const fit = postLengthVerdict(text, schedNick, env.MQTT_OWNER_NICK ?? "", cap);
+  const fit = postLengthVerdict(text, dispatchNick, env.MQTT_OWNER_NICK ?? "", cap);
   if (!fit.ok) throw new Error(`refused — ${fit.len} characters, ${fit.len - fit.max} over the ${fit.max} cap`);
-  const payload = roomPayload({ nick: schedNick, message: text, id, ts: Date.now(), to });
+  const payload = roomPayload({ nick: dispatchNick, message: text, id, ts: Date.now(), to });
   // `to` above is the whole of the routing. There is no `steer` key in `roomPayload` unless a caller
   // asks for one, and no caller here does: a timer must not interrupt a lane mid-turn.
-  await client.publishAsync(`chat/${room}`, JSON.stringify(payload));
+  await publishAwaited(WRITE.topic, JSON.stringify(payload), false);
 };
 
 const runTick = async () => {
@@ -187,7 +221,7 @@ const runTick = async () => {
     const e = job.entry;
     if (job.dueMs === null || now < job.dueMs) continue;
     const acquired = S.acquireLock(lockDir, e, self, now, job.dueMs, selfFor);
-    const v = S.schedVerdict({
+    const v = S.dispatchVerdict({
       entry: e,
       nowMs: now,
       dueMs: job.dueMs,
@@ -210,8 +244,8 @@ const runTick = async () => {
     if (!isFire) {
       // An offline addressee gets no room line: there is nobody there to read it, and a held message
       // that arrives an hour later reads as a fresh duty. The journal row and the console carry it.
-      if (v.event === S.SCHED_EVENT.offline) {
-        console.log(`sched: ${v.event} — job ${e.id}: ${v.reason}`);
+      if (v.event === S.DISPATCH_EVENT.offline) {
+        console.log(`dispatch: ${v.event} — job ${e.id}: ${v.reason}`);
         continue;
       }
       // An event line is announced at most once per slot it belongs to, so a long run says it is
@@ -220,29 +254,45 @@ const runTick = async () => {
       if (v.event && key !== job.lastEvent) {
         job.lastEvent = key;
         const line =
-          v.event === S.SCHED_EVENT.takeover ? S.takeoverMessage(e, acquired) : `${v.event} — job ${e.id}: ${v.reason}`;
+          v.event === S.DISPATCH_EVENT.takeover ? S.takeoverMessage(e, acquired) : `${v.event} — job ${e.id}: ${v.reason}`;
         try {
           await publish(line, e.to, mintId());
         } catch (err) {
-          console.error(`sched: event line not sent: ${redactUrl(String(err?.message ?? err))}`);
+          // An announcement carries no fire and no ledger row, so its refusal is said out loud instead —
+          // the other half of the choice in spec §3.2, and never both.
+          console.error(`dispatch: event line not sent: ${redactUrl(String(err?.message ?? err))}`);
         }
       }
-      if (v.event === S.SCHED_EVENT.skipped) job.dueMs = S.nextFireUtc(e, job.dueMs);
+      if (v.event === S.DISPATCH_EVENT.skipped) job.dueMs = S.nextFireUtc(e, job.dueMs);
       continue;
     }
+    // The attempt row is already down (write-first: the failure worth recording is work nobody saw). What
+    // follows is the transition spec §3 asks for — the fire reaches a terminal outcome, and `sent` appears
+    // only when the broker answered the write.
     try {
       await publish(S.firedMessage(e, v), e.to, id);
+      ledgerAppend(S.deliveryRow({ ...row, msgId: id }, { ok: true, nowMs: Date.now() }));
       inflight.set(id, { job: e.id, slot: v.slot ?? "" });
     } catch (err) {
-      console.error(`sched: job ${e.id} publish failed: ${redactUrl(String(err?.message ?? err))}`);
-      ledgerAppend({ ...row, outcome: "failed", reason: String(err?.message ?? err).slice(0, 200) });
+      const why = String(err?.message ?? err);
+      console.error(`dispatch: job ${e.id} publish failed: ${redactUrl(why)}`);
+      ledgerAppend(S.deliveryRow({ ...row, msgId: id }, { ok: false, nowMs: Date.now(), reason: why }));
     }
     S.releaseLock(lockDir, e.id, self);
     job.dueMs = S.nextFireUtc(e, job.dueMs);
   }
-  beat();
+  try {
+    await beat();
+    beatLost = false; // a beat that came back ends the silence; the next loss gets its own sentence
+  } catch (err) {
+    if (!beatLost) {
+      beatLost = true;
+      console.error(`dispatch: presence beat refused — ${redactUrl(String(err?.message ?? err))}`);
+    }
+  }
 };
 
+let beatLost = false; // the beat is one claim per outage, not one per tick
 let busy = false;
 const tick = async () => {
   if (busy) return; // one tick at a time: a slow publish must not stack runs of the same clock
@@ -250,19 +300,32 @@ const tick = async () => {
   try {
     await runTick();
   } catch (err) {
-    console.error(`sched: tick error: ${err?.message ?? err}`);
+    console.error(`dispatch: tick error: ${err?.message ?? err}`);
   } finally {
     busy = false;
   }
 };
 
-client.on("connect", () => {
+client.on("connect", async () => {
   for (const w of TRANSPORT.perConnectWarnings ?? []) console.error(`[tabichat][transport] ${w}`);
   client.subscribe(presenceWild(room));
   client.subscribe(`${controlTopic(room)}/#`);
-  console.log(`sched: ${jobs.length} job(s) from ${scheduleFile}, speaking as ${schedNick} on chat/${room}`);
-  for (const j of jobs) if (j.dueMs !== null) console.log(`sched: ${j.entry.id} next fire ${new Date(j.dueMs).toISOString()}`);
-  beat();
+  console.log(
+    `dispatch: ${jobs.length} job(s) from ${scheduleFile}, speaking as ${dispatchNick}, writing ${WRITE.topic} — ${WRITE.why}`,
+  );
+  for (const j of jobs) if (j.dueMs !== null) console.log(`dispatch: ${j.entry.id} next fire ${new Date(j.dueMs).toISOString()}`);
+  // The presence leaf is the one topic this identity is certainly granted, so a write nobody answers there
+  // says this process cannot be heard anywhere. Say it and stop: a ticker that runs pretty and deaf is the
+  // face leg 1653 journalled four times before anybody looked.
+  try {
+    await beat();
+  } catch (err) {
+    console.error(
+      `DISPATCH_REFUSED the broker did not answer this module's own presence write — ${redactUrl(String(err?.message ?? err))}. ` +
+        `Nothing posted from ${WRITE.topic} would be delivered, so the ticker is not starting.`,
+    );
+    process.exit(2);
+  }
   tick();
   setInterval(tick, tickMs);
 });
@@ -301,7 +364,7 @@ client.on("message", (topic, payload) => {
       const levels = under ? under.split("/") : [];
       if (levels.length === 2) {
         console.error(
-          `sched: receipt not journalled: "${levels[0]}" is not a sender leaf the room's grammar writes. ` +
+          `dispatch: receipt not journalled: "${levels[0]}" is not a sender leaf the room's grammar writes. ` +
           `A peer whose writer is wider than the "topicLeaf" set cannot be read here; nothing was ` +
           `journalled and the fire is still in flight.`,
         );
@@ -310,14 +373,14 @@ client.on("message", (topic, payload) => {
     }
     if (topicLeaf(o.by) !== sender) {
       console.error(
-        `sched: ack dropped, authorship conflict: topic names "${sender}", payload by "${o.by}". ` +
+        `dispatch: ack dropped, authorship conflict: topic names "${sender}", payload by "${o.by}". ` +
         `Nothing was journalled and the fire is still in flight.`,
       );
       return;
     }
     const fired = inflight.get(o.id);
     inflight.delete(o.id);
-    const ack = ackPayload(o.id, sender, schedNick, Date.now());
+    const ack = ackPayload(o.id, sender, dispatchNick, Date.now());
     ledgerAppend({
       utc: new Date(ack.ts).toISOString(),
       job: fired.job,
@@ -331,4 +394,4 @@ client.on("message", (topic, payload) => {
   }
 });
 
-client.on("error", (err) => console.error(`sched: broker error: ${redactUrl(String(err?.message ?? err))}`));
+client.on("error", (err) => console.error(`dispatch: broker error: ${redactUrl(String(err?.message ?? err))}`));
