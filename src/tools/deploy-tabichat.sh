@@ -240,7 +240,7 @@ if [ "$want_physical" = 1 ]; then
       # `-u NODE_ENV` rides on the same `env` word that already drops MQTT_LEAD_NICK, and it is what
       # makes broker-fixture.sh's wrong-harness refusal safe to ship: the legitimate stage never meets
       # the guard no matter what the invoking shell exports, so a physical stage cannot silently
-      # become zero checks. The refusal itself is the paired negative at tabichat#1795 item 3.
+      # become zero checks. The refusal itself is leg 1795's paired negative, item 3.
       *.py) run=(env -u NODE_ENV python3 "$BASE/tools/$t") ;;
       *)    run=(env -u MQTT_LEAD_NICK -u NODE_ENV bun "$BASE/tools/$t") ;;
     esac
