@@ -237,8 +237,12 @@ if [ "$want_physical" = 1 ]; then
     # The interpreter is chosen into an array and the call happens once, below, inside the `if`. The old
     # shape put the capture in each `case` arm, and that is what silenced the runner (see the note there).
     case "$t" in
-      *.py) run=(python3 "$BASE/tools/$t") ;;
-      *)    run=(env -u MQTT_LEAD_NICK bun "$BASE/tools/$t") ;;
+      # `-u NODE_ENV` rides on the same `env` word that already drops MQTT_LEAD_NICK, and it is what
+      # makes broker-fixture.sh's wrong-harness refusal safe to ship: the legitimate stage never meets
+      # the guard no matter what the invoking shell exports, so a physical stage cannot silently
+      # become zero checks. The refusal itself is the paired negative at tabichat#1795 item 3.
+      *.py) run=(env -u NODE_ENV python3 "$BASE/tools/$t") ;;
+      *)    run=(env -u MQTT_LEAD_NICK -u NODE_ENV bun "$BASE/tools/$t") ;;
     esac
     # THE CAPTURE SITS INSIDE `if`, exactly the shape this file already uses at the shell-gate loop and at
     # the load-check. `out=$(...failing member...) ; rc=$?` DOES NOT WORK under `set -e`: the assignment is
