@@ -20,6 +20,13 @@
 # nine: fleet ruling R-2804. `dust`: fleet ruling R-2827 — the human client's identity, named here so
 # its leaf survives a renewal; signing it against the live CA is a hand on the broker host, and
 # `add-nick dust` is the path that does it without touching the CA.
+# `dispatch`: fleet rulings R-3028 and R-3030, which ship the scheduler and name it. It posts to the
+# room, holds a retained presence beat with a last-will, and writes receipts under `_ctl/dispatch/<id>`
+# — the three writes its own code names — so it is a live writer, and the completeness rule below is
+# what its line here answers: an identity in neither this list nor a named exclusion row is a defect
+# in this file, and a regenerated ACL silently deletes one. The grant it needs is the standard per-seat
+# block `nick_block()` emits, so no part of it belongs in `acl-supplementary.conf` and no `add-leaf`
+# run is required for it.
 wren
 ultra
 flash1
@@ -30,6 +37,7 @@ steward
 librarian
 courier
 dust
+dispatch
 
 # NOT ON THIS ROSTER — one named row for every identity this file leaves out.
 # THE COMPLETENESS RULE, and it is the reason the rows exist: a live identity that is in neither this
