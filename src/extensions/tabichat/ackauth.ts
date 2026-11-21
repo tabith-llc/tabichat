@@ -17,22 +17,18 @@
  *  - a lane-admin outcome `chat/<room>/_ctl/<nick>/admin/<id>` is three levels, so its middle
  *    segment is not a sender leaf either (and `isAck` would not have taken it for an ack anyway).
  *
- * # shortcut: leg 1762's line lands the same predicate in `roommsg.ts` as `nickFromAckTopic`; when
- *   that merge lands, delete this file and point the one call site at that export. This module
- *   compares the leaf against `sanitizeAckId` (the form `ackTopic` actually writes) while that
- *   branch compares it against `topicLeaf`, so the two answer differently for a nick whose sanitised
- *   form contains an underscore — measured in `tools/test_ack_author_leaf.ts`, and filed for review.
- */
-import { controlTopic, sanitizeAckId } from "./roommsg.ts";
+ * The GRAMMAR of a sender leaf is not this file's to hold: it is `nickFromAckTopic` in `roommsg.ts`,
+ * the read half of the `ackTopic` writer and the member of the pair-family that the phase-2 write
+ * grant is drawn to match (`msgTopic`/`nickFromMsgTopic`, `histTopic`/`nickFromHistTopic`,
+ * `ackTopic`/`nickFromAckTopic`). This module keeps the receipt-side DECISION and delegates the
+ * leaf question, because two copies of a grammar drift — that divergence was measured at five of
+ * fifteen inputs, in both directions, and closed here on the ruling that the reader joins the
+ * writer's helper rather than the reverse (widening the shared reader would make it honour shapes
+ * the per-nick grant cannot describe). */
+import { nickFromAckTopic } from "./roommsg.ts";
 
-/** The sender a receipt topic names, or "" when the topic names none. */
-export const ackAuthorFromTopic = (topic: string, room: string): string => {
-  const pre = `${controlTopic(room)}/`;
-  if (!topic.startsWith(pre)) return "";
-  const parts = topic.slice(pre.length).split("/");
-  const who = parts.length === 2 ? parts[0] : "";
-  return who && who === sanitizeAckId(who) ? who : "";
-};
+/** The sender a receipt topic names, or "" when the topic names none — `roommsg`'s answer, held. */
+export const ackAuthorFromTopic = (topic: string, room: string): string => nickFromAckTopic(topic, room);
 
 /**
  * The authorship decision for one inbound receipt, shaped like the room board's `authorVerdict` so the
