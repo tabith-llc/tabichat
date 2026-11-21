@@ -24,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   hasUserinfo,
+  isIpLiteral,
   isPlainScheme,
   isTlsScheme,
   makePemReader,
@@ -158,6 +159,37 @@ const probe = Bun.spawnSync(["python3", "-c", pyProbe, join(REPO, "src", "src", 
 check("the python-side probe RAN (python3 and tlsenv.py both present)", probe.exitCode <= 1, true);
 check("and the python code carries NO string of the form \"TLSv1.3\" (docstrings excepted)", probe.exitCode, 0);
 never("no reason recorded on the good path", tls.reasons.join("|"), "not found");
+
+// THE SNI NAME, AND WHY AN IP IS NOT ONE. A broker reached by address rather than by name is the
+// ordinary shape of a loopback fixture, a container link-local, and a customer's bare-IP install, so
+// `MQTT_TLS_SERVERNAME` gets set to one all the time. RFC 6066 says a TLS `server_name` is a
+// host_name and never an address, and the two JS engines this repo runs on read that differently:
+// node's `tls` warns (DEP0123) and connects, bun's `tls` throws `ERR_INVALID_ARG_VALUE` at connect.
+// So the SAME decision bytes let a seat talk to a broker and killed the one-shot tool beside it —
+// measured on the loopback fixture, where a remote renew request died at rc 1 with a raw TypeError
+// while the seat it was aimed at stayed connected. These cells pin the one rule that closes that: an
+// IP never reaches `servername`, a DNS name always does, and the drop is announced.
+console.log("\n== SNI: a host name is carried, an IP literal is dropped and said ==");
+const sniEnv = (servername: string) =>
+  transportDecision(
+    "mqtts://broker.example:8883",
+    env({
+      [TLS_ENV.cafile]: "/k/ca.crt",
+      [TLS_ENV.certfile]: "/k/client.crt",
+      [TLS_ENV.keyfile]: "/k/client.key",
+      [TLS_ENV.servername]: servername,
+    }),
+    ALL_OK,
+  );
+check("a DNS servername is carried untouched", sniEnv("broker.example").tls?.servername, "broker.example");
+check("NEGATIVE PAIR: an IPv4 servername is NOT carried", sniEnv("127.0.0.1").tls?.servername, undefined);
+check("and an IPv6 one is not carried either", sniEnv("::1").tls?.servername, undefined);
+check("the drop is not silent: the notes say which variable and why", sniEnv("127.0.0.1").notes.join("|").includes(`${TLS_ENV.servername}=127.0.0.1 is an IP literal`), true);
+check("and the SNI clause is absent from the TLS summary line beside it", sniEnv("127.0.0.1").notes.join("|").includes("SNI 127.0.0.1"), false);
+check("a DNS name still gets its SNI clause", sniEnv("broker.example").notes.join("|").includes("SNI broker.example"), true);
+check("and neither shape is a refusal — verification is unchanged, the leaf's IP SAN answers", [sniEnv("127.0.0.1").mode, sniEnv("127.0.0.1").tls?.rejectUnauthorized], ["tls", true]);
+check("isIpLiteral: dotted-quad and anything with a colon are addresses", ["127.0.0.1", "10.27.27.45", "::1", "fe80::1"].map(isIpLiteral), [true, true, true, true]);
+check("isIpLiteral NEGATIVE: host names, aliases and a bare label are not", ["broker.example", "mq-a", "localhost", "a.b.c", ""].map(isIpLiteral), [false, false, false, false, false]);
 
 console.log("\n== AC4 negative: a client with no CA configured refuses to start and says why ==");
 const noCa = transportDecision("mqtts://broker.example:8883", env(), ALL_OK);

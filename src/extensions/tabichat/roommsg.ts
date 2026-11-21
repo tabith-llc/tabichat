@@ -685,12 +685,42 @@ export const noteRoomId = (
  * optional extra.
  */
 export const ackTopic = (room: string, by: string, id: string): string => {
-  const who = sanitizeAckId(by ?? "");
+  // ONE leaf grammar, both directions. `nickFromAckTopic` below honours a sender only when it equals
+  // `topicLeaf(sender)` — the same grammar `msgTopic`/`histTopic` and their readers share — so the writer
+  // composes it AFTER `sanitizeAckId`: the id keeps the sanitiser the board is keyed on, and the sender is
+  // narrowed into the reader's grammar so an honest receipt can never be written somewhere nobody reads.
+  // Widening the reader instead would make it honour a shape the per-nick write grant cannot describe.
+  // Consequence, bounded: two nicks outside the roster grammar (`a.b`, `a:b`) collapse to one leaf
+  // (`ab`); roster nicks are `[a-z0-9-]`, so no real sender moves, and a nick that does move is a nick
+  // whose receipts journalled NOTHING before this line existed.
+  const who = topicLeaf(sanitizeAckId(by ?? ""));
   const leaf = sanitizeAckId(id);
   // An unusable nick is NOT silently promoted to the old flat shape: a receipt that lands on
   // `_ctl/<id>` is exactly the forgery-addressable topic this change exists to remove. No board
   // entry instead, and the flat control-topic receipt still went out at the call site.
   return who && leaf ? `${controlTopic(room)}/${who}/${leaf}` : "";
+};
+
+/**
+ * The sender a `chat/<room>/_ctl/<sender>/<message-id>` receipt asserts, or "" when the topic is not
+ * of that shape. The read half of `ackTopic` above, in the same pair the tail board ships
+ * (`histTopic`/`nickFromHistTopic`, `msgTopic`/`nickFromMsgTopic`): authorship is the TOPIC LEAF — what
+ * the broker's ACL let that certificate write — and not the JSON the sender typed.
+ *
+ * The FLAT control topic (`_ctl`, where a receipt is also published for whoever is connected right
+ * now) has no sender to read, so it yields "" and every reader of this answer treats that as "this copy
+ * attests nothing", never as "the payload may speak for itself".
+ */
+export const nickFromAckTopic = (topic: string, room: string): string => {
+  const pre = `${controlTopic(room)}/`;
+  if (!topic.startsWith(pre)) return "";
+  const parts = topic.slice(pre.length).split("/");
+  // exactly <sender>/<message-id> — two levels, the shape `ackTopic` writes, and the sender in the SAME
+  // sanitised form it writes. A lane-admin OUTCOME is three levels (`laneadmin.ts:adminResultTopic`
+  // builds `_ctl/<nick>/admin/<id>`), so this refuses it rather than reading "admin" as a sender, and
+  // its payload is not an ack shape in any case (`isAck` answers false for kind "lane-admin-result").
+  const who = parts.length === 2 ? parts[0] : "";
+  return who && who === topicLeaf(who) ? who : "";
 };
 
 /**

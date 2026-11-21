@@ -199,6 +199,14 @@ export const senderTopicEnabled = (env: Record<string, string | undefined>): boo
 const onFlag = (raw: string | undefined): boolean => String(raw ?? "").trim() === "1";
 
 /**
+ * Is this string an IP literal rather than a DNS name? Dotted-quad, or anything carrying a colon —
+ * every IPv6 form has one and no DNS label may. RFC 6066 `host_name` admits neither, and the JS
+ * engines this repo runs on treat that differently: see the `servername` drop in transportDecision.
+ */
+export const isIpLiteral = (s: string): boolean =>
+  /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(s) || (s ?? "").includes(":");
+
+/**
  * The TLS version bar, as STRINGS, because mqtt.js hands these to Node's `tls` module, which names
  * versions the way `TLSQuery` does ("TLSv1.2") rather than the way Python's `ssl.TLSVersion` does.
  * The python twin is `tlsenv.TLS_MIN_VERSION`/`TLS_MAX_VERSION`; `tools/test_tlsenv.py` and
@@ -331,7 +339,18 @@ export const transportDecision = (
       reasons.push(`${TLS_ENV.keyfile} does not contain a PRIVATE KEY block (${keyfile}).`);
     else opts.key = k.text;
   }
-  if (servername !== "") opts.servername = servername;
+  // SNI CARRIES A HOST NAME, NEVER AN ADDRESS. RFC 6066 forbids an IP literal as `server_name`, and
+  // the two engines this repo runs on disagree about what that costs: node's `tls` accepts it with a
+  // DEP0123 warning, so the lanes connect; bun's `tls` THROWS `ERR_INVALID_ARG_VALUE` at connect, so
+  // every one-shot tool — `lane_admin.mjs` among them — dies before any lane judges its request.
+  // Measured on the loopback fixture: with `MQTT_TLS_SERVERNAME` set to the broker's IP, a lane seat
+  // beside the tool stayed connected and healthy while the remote renew request exited 1 on a raw
+  // TypeError. So the name is dropped here, loudly (the note below), and the broker's leaf is then
+  // verified against the IP entry in its SAN — which is what the project's own minter puts there.
+  // A DNS name is still carried untouched, and a future node that makes DEP0123 fatal cannot take the
+  // remote admin route down with it.
+  const sniIsIpLiteral = servername !== "" && isIpLiteral(servername);
+  if (servername !== "" && !sniIsIpLiteral) opts.servername = servername;
 
   // The only opt-in in this file, and the reason it is loud: a broker whose leaf the pinned CA
   // cannot verify is a MAN-IN-THE-MIDDLE OPPORTUNITY, not a config detail. A value that is set
@@ -359,6 +378,14 @@ export const transportDecision = (
 
   if (reasons.length)
     return { ...base, mode: "refuse", reasons, notes: base.notes };
+
+  if (sniIsIpLiteral)
+    base.notes.push(
+      `${TLS_ENV.servername}=${servername} is an IP literal, and RFC 6066 forbids one as a TLS ` +
+      `server_name, so NO SNI was sent; the broker's leaf is verified against the IP entry in its SAN. ` +
+      `Said out loud because the two JS engines used to disagree about this silently: node warns, bun ` +
+      `refuses the connect, and a tool that refuses is a route that does not exist.`,
+    );
 
   base.notes.push(
     `TLS: pinned CA from ${cafile || "(none)"}` +

@@ -7,6 +7,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext, } from "@earendil-works/pi-coding-agent";
 import mqtt from "mqtt";
 import { recipientField, receives } from "./mention.ts";
+import { ackAuthorVerdict } from "./ackauth.ts";
 // transport security: the TLS/plaintext decision, the URL redaction, and the shape-(B) write gate.
 // Pure module (tlsopts.ts), no broker and no fs inside it, so both truth-table halves are checkable
 // in tools/test_tlsopts.ts. The design row is features/tabichat-mqtt-broker-auth.md, shape (B).
@@ -2175,7 +2176,20 @@ export default function (pi: ExtensionAPI) {
         // on, not something a third lane acts on: it fails isLaneAdmin() above and isAck() below,
         // so it is dropped here on purpose. Only the publisher ever reads that topic.
         if (!isAck(msg)) return;
-        const a: Ack = { kind: "ack", id: msg.id as string, to: msg.to ?? "?", by: msg.by as string, ts: typeof msg.ts === "number" ? msg.ts : Date.now() };
+        // F-1765-c: a receipt's author is the TOPIC LEAF the broker's ACL let this certificate write
+        // (`_ctl/<sender>/<message-id>`), the same rule the room board and the tail board above already
+        // follow. The payload's `by` is a string the sender typed, so it cannot speak for anybody: a
+        // copy that names someone else is refused LOUD and nothing is recorded, and a copy on a topic
+        // that names no writer (the flat `_ctl`, the retired one-level board) attests nothing either.
+        // `isAck`'s shape gate and the rest of this pipeline are untouched, and the settle-by-id above
+        // still runs on the payload id, because that half answers the publisher's own watch, not authorship.
+        const au = ackAuthorVerdict(topic, room, msg.by as string);
+        if (!au.ok) {
+          notice("record-only", `[tabichat][ack] receipt dropped: ${au.why}. Nothing was recorded.`);
+          return;
+        }
+        if (au.mismatch) notice("record-only", `[tabichat][ack] ${au.why}; author taken from the topic.`);
+        const a: Ack = { kind: "ack", id: msg.id as string, to: msg.to ?? "?", by: au.by, ts: typeof msg.ts === "number" ? msg.ts : Date.now() };
         const next = recordAck(acks, a, BUFFER_MAX);
         acks.length = 0;
         acks.push(...next);
