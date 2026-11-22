@@ -12,6 +12,7 @@
 - A fire is not called done until your broker says so. Every post `dispatch` makes a ledger or a person rely on — the reminder, the announcements, its own presence beat — leaves at QoS 1 and is waited for, bounded by the module's own clock because a refusal on this protocol answers with nothing at all; the row written before the publish then reaches its end, `sent` on the broker's acknowledgement and `failed` with the cause otherwise. A broker that will not answer the module's own presence write is refused at start (`exit 2`) rather than ticked at a room that cannot hear it
 - `dispatch` writes the topic your broker grants it: with `MQTT_SENDER_TOPIC=1` it posts to its own leaf, `chat/<room>/msg/dispatch`, the way a lane does, and with the setting off it posts to the flat room topic — and it prints which of the two it chose on its start line, so a silent room has an address to look at
 - Your room journal can be bounded by age as well as by length, with `MQTT_ROOMLOG_MAX_AGE_DAYS`
+- A lane's renewal now leaves a record you can read afterwards. One line says who asked for it — `typed` when somebody typed `/renew`, `auto` when the seat's own policy fired it, `admin:<nick>` when a remote request opened the door — and one line says what came of it: `admitted`, `dispatched`, `refused` with the cause in words, or `woke-with-no-path` when a fresh seat came up with no handoff in front of it. Pi's own word (`new`, `quit`, `startup`) is still there beside it; it just cannot tell those three asks apart, so it no longer has to
 
 ### Breaking changes
 
@@ -29,6 +30,7 @@
 
 ### Changed
 
+- `MQTT_EXIT_LOG` unset no longer means `/tmp` on every box. The transition record now follows the durable RESUME directory the seat already resolved and sits beside it as `lane-exits.log`, so a reboot does not take the only surviving evidence of a renewal with it; `/tmp/tabichat/lane-exits.log` is still the answer where nothing durable is configured, and every line carries which rule placed it. A durable directory that cannot be written sends the line to the scratch file with the degradation stated inside the line, and still never fails a lane on its way out
 - `MQTT_ACK_RETAIN_MS` now sets both ends of the same window — the sweep a seat runs and the expiry the broker holds — so a lane configured for ten minutes can no longer leave one-hour boards standing behind it
 - A room line a seat publishes now appears in that seat's own journal on every path that publishes one, including the notice a lead seat sends just before it renews, so a seat can answer "did I send that?" about a line it did send
 - `lane_admin.mjs` introduces itself to the broker by name (`lane-admin-<your-nick>-<random>`), so a one-shot admin request no longer arrives as an anonymous `mqttjs_…` connect and a reader can tell it apart from a running seat
