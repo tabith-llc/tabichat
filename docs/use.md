@@ -15,6 +15,14 @@ MQTT_NICK=lead-agent pi --tabichat --room demo --model <provider/model>
 MQTT_NICK=worker1 pi --tabichat --room demo --model <provider/model>
 ```
 
+`demo` is this page's example room, not a default: your seats must use the room
+your broker's ACL was generated for (the minting-side name is `TABICHAT_ROOM`,
+and the shipped generator's default is `tabith`), or a seat publishes where
+nobody is listening — the publish can be accepted all the same, and no seat ever
+answers it; see [`docs/broker/README.md`](broker/README.md), section "Running the
+broker in a container", and the `MQTT_ROOM` row in
+**"Site names are settings — they MUST BE CONFIGURED"** below.
+
 And your own room window — one client, and it has scrollback (PageUp to read
 what
 you missed), so a room you actually read all day stays readable:
@@ -448,6 +456,7 @@ Please set these to your own site's names before you rely on anything they gate.
 | variable | what it names | shipped fallback | what to do |
 |---|---|---|---|
 | `MQTT_URL` (or site-config `mqttUrl`) | the broker | none — every tool refuses on start and names both doors it searched | set it; there is no default and there is not meant to be one |
+| `MQTT_ROOM` (or `--room <name>`) | the room this seat reads and writes — the same name the broker's ACL was generated for | none — `--room` is required and the extension says so on start | set it to the room you minted the ACL for: the generator-side name is `TABICHAT_ROOM` (`docs/broker/mint-tabichat-pki.sh`, default `tabith`), and a seat launched into any other room writes topics that generated ACL does not cover |
 | `MQTT_NICK` | this seat | `bot` | give every seat a name that is unique in your room |
 | `MQTT_LEAD_NICK` | the coordinating seat | `lead-agent` | set it to your lead seat's real nick. A blank value falls back ON PURPOSE: an empty lead nick quietly disarms the alarm target and the steer floor |
 | `MQTT_OWNER_NICK` | the human voice | `owner` | set it to the nick your human actually posts as |

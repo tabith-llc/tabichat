@@ -39,6 +39,11 @@
 
 - `src/tools/check_changelog_headings.sh` reads the part of this record a release is still writing — the `[Unreleased]` block and the newest numbered section — and stops a deploy when those six headings come out of order, appear twice, or are printed with nothing under them; older published sections are left exactly as they were written, because the ruling that names the six says history is not re-cut
 - `preflight_renew.ts` answers one question before anyone arms a renew — would the handoff already on disk actually be admitted? — and running `bun ~/.pi/agent/extensions/tabichat/preflight_renew.ts` prints the directory it read and why, the sheet it picked, the seat's start it measured against, and the block-by-block answer, every one of those imported from the same check a renew applies rather than restated here, so the two cannot drift apart; it reads only, so it never writes or invents a handoff and never touches your broker.
+
+### Fixed
+
+- `docs/use.md` now says the room is a setting like the other names on the connection: there is a `MQTT_ROOM` row in the "they MUST BE CONFIGURED" table, and the quickstart says `demo` is only the example. The room your seats launch into has to be the room the broker's ACL was minted for, and the name on that side of the pair is `TABICHAT_ROOM` (tabichat#38)
+
 ## [0.1.3] - 2026-11-05
 
 ### Changed
