@@ -45,6 +45,9 @@ import {
   wakeDirective,
   wakePathFor,
   wakePickPath,
+  // iid 32 — the pointer now carries the reason it computed, and the tail every arm shares
+  wakePickState,
+  WAKE_HOLD_TAIL,
   // iid 17 — the payload and leg audit, and the note the wake line adds
   auditHandoff,
   handoffDirs,
@@ -509,7 +512,10 @@ check("the act lives in the tested module, not only in the importer", LA.include
 // 959: this call line grew a third argument — `wakeLegNote(path)` — so the literal moved. It is
 // re-pinned, not relaxed: the same assertion (the act itself speaks, at the injection point), and it
 // now also pins that the leg note is wired THERE rather than defined and never called.
-check("the act is what speaks, so the grep above is about wiring and nothing else", LA.includes('await next.sendUserMessage(wakeDirective(path, deps.leadNick ?? "", wakeLegNote(path)), { deliverAs: WAKE_DELIVER_AS })'), true);
+// iid 32: it grew a FOURTH argument — `refusal`, the reason the pointer computed — and moves the same
+// way. The assertion is unchanged in what it proves: the act, not a grep, speaks at the injection
+// point, and both notes are wired there. Deleting `refusal` from this literal reddens this cell.
+check("the act is what speaks, so the grep above is about wiring and nothing else", LA.includes('await next.sendUserMessage(wakeDirective(path, deps.leadNick ?? "", wakeLegNote(path), refusal), { deliverAs: WAKE_DELIVER_AS })'), true);
 
 const runWake = async (cands, opts = {}) => {
   const sent = [];
@@ -1655,6 +1661,159 @@ check("F2 wired: the gate's own floor is UNCHANGED — still BOOT_AT_MS, never a
   /pickResumeHandoff\(files, nick, BOOT_AT_MS\)/.test(indexCode), true);
 check("F2 wired: gate and fallback share ONE disk walk (resumePathsOf), so they cannot scan two different worlds",
   (indexCode.match(/resumePathsOf\(\)/g) ?? []).length >= 2, true);
+
+// ─── iid 32 — the wake pointer names the refusal it computed ─────────────
+// The shipped sentence was "NO RESUME file was found" for a sheet that sat on disk and failed a floor.
+// iid 32 reading 3 is the operative one: the DECISION is right on both arms and only the REPORTING was
+// wrong, so this block pins sentences and changes no admission. Every fixture is written by THIS block
+// into its own directory, with its own mtimes, and removed at the end — no cell may pass on whatever a
+// lane happens to have in /tmp/tabichat.
+console.log("\n== iid 32: wakePickState + wakeDirective — REFUSED is not MISSING ==");
+{
+  type RFS = { name: string; bytes: number; mtimeMs: number };
+  // local wording helper: `says` is defined below in the iid 17 block and a top-level const is not
+  // hoisted, so a cell that called it here would die on a ReferenceError, not on a verdict.
+  const says32 = (name: string, hay: string, needle: string) => check(name, hay.includes(needle), true);
+  const d32 = join(tmpdir(), `tabichat-iid32-${process.pid}`);
+  mkdirSync(d32, { recursive: true });
+  const FLOOR = Date.now();
+  const t = (ms: number) => ms / 1000; // utimesSync takes SECONDS; a ms value lands the sheet in year 55xxx
+  const sheet = (name: string, bytes: number, mtimeMs: number) => {
+    const p = join(d32, name);
+    writeFileSync(p, "x".repeat(bytes));
+    utimesSync(p, t(mtimeMs), t(mtimeMs));
+    return p;
+  };
+  const statOf = (name: string) => { const s = statSync(join(d32, name)); return { name, bytes: s.size, mtimeMs: s.mtimeMs }; };
+  // The exact-name candidate a renewed seat's own BOOT mints — the file that cannot pre-exist the renew,
+  // so every arm below reaches the nick+freshness scan.
+  const c32 = [{ path: join(d32, "RESUME-lane8-NEWBOOT.md"), bytes: null }];
+  const pathOf32 = (names: string[]) => new Map(names.map((n) => [n, join(d32, n)]));
+  const arm = (files: readonly RFS[], names: string[], nick: string, floorMs: number) => {
+    const st = wakePickState(c32, 200, files, pathOf32(names), nick, floorMs);
+    return { st, line: wakeDirective(st.path, "", "", st.refusal) };
+  };
+
+  // --- ARM 1: REFUSED under the freshness floor. The bug's own shape: one truthful sheet, older than
+  // this seat's start, on a dir that is not empty.
+  const STALE_NAME = "RESUME-lane8-0a32aa.md";
+  sheet(STALE_NAME, 1812, FLOOR - 60_000);
+  const aStale = arm([statOf(STALE_NAME)], [STALE_NAME], "lane8", FLOOR);
+  says32("iid 32 POSITIVE (the bug): the refused sheet is NAMED in the wake line", aStale.line, STALE_NAME);
+  says32("iid 32 and it is named as REFUSED under the floor, in the predicate's own words", aStale.line, "WAS found and REFUSED");
+  says32("iid 32 the line carries the stale verdict itself, not a summary of it", aStale.line, "is STALE");
+  check("iid 32 REGRESSION: the refused arm never says NO RESUME file was found — the false claim, pinned absent",
+    /no RESUME file was found/i.test(aStale.line), false);
+  says32("iid 32 the line prints the floor it measured against", aStale.line, String(FLOOR));
+  says32("iid 32 and how many candidates it scanned", aStale.line, "scanned=1");
+  says32("iid 32 and the dir it searched", aStale.line, d32);
+  check("iid 32 NEGATIVE: a scan that did not hit its cap does not claim truncation", /TRUNCATED/.test(aStale.line), false);
+  check("iid 32 the decision did not move: the pointer still hands back NO PATH for a refused sheet",
+    aStale.st.path, null);
+
+  // --- ARM 2: MISSING stays MISSING. Same dir, but no sheet carries this nick.
+  const aMiss = arm([statOf(STALE_NAME)], [STALE_NAME], "lane99", FLOOR);
+  says32("iid 32 MISSING: a dir with no sheet for this nick still says there is none — plainly, and in the shipped words",
+    aMiss.line, "NO RESUME file was found");
+  says32("iid 32 and it names the dir it searched", aMiss.line, d32);
+  says32("iid 32 and prints a scan of nothing", aMiss.line, "scanned=0");
+  check("iid 32 NEGATIVE: the true-empty case is not dressed up as a refusal — it names no file",
+    aMiss.line.includes("WAS found and REFUSED"), false);
+  check("iid 32 and the two states are not the same sentence", aMiss.line === aStale.line, false);
+
+  // --- ARM 3: the byte bar. Fresh by mtime, so the STALE arm is not what refuses it.
+  const STUB_NAME = "RESUME-lane8-0b32bb.md";
+  sheet(STUB_NAME, 120, FLOOR + 60_000);
+  const aStub = arm([statOf(STUB_NAME)], [STUB_NAME], "lane8", FLOOR);
+  says32("iid 32 BYTE-BAR: a stub is named as a stub", aStub.line, STUB_NAME);
+  says32("iid 32 with its byte count", aStub.line, "only 120 bytes");
+  says32("iid 32 and the bar it fell under", aStub.line, "under the 200-byte floor");
+  check("iid 32 NEGATIVE: a stub is not reported as an absent file", /no RESUME file was found/i.test(aStub.line), false);
+
+  // --- ARM 4: the scan hit RESUME_SCAN_MAX, so its "no" is bounded, not complete.
+  const many: RFS[] = [];
+  const manyNames: string[] = [];
+  for (let i = 0; i < RESUME_SCAN_MAX + 5; i++) {
+    const n = `RESUME-lane8-32c${String(i).padStart(4, "0")}.md`;
+    sheet(n, 400, FLOOR - 120_000);
+    many.push(statOf(n));
+    manyNames.push(n);
+  }
+  const aTrunc = arm(many, manyNames, "lane8", FLOOR);
+  says32("iid 32 TRUNCATED: a bounded search says it was truncated", aTrunc.line, "TRUNCATED");
+  says32("iid 32 and prints what it scanned", aTrunc.line, `scanned=${RESUME_SCAN_MAX + 5}`);
+  says32("iid 32 and names the cap, so the number has a unit", aTrunc.line, `${RESUME_SCAN_MAX}-file cap`);
+  check("iid 32 NEGATIVE: a truncated search is never dressed up as an absent one",
+    /no RESUME file was found/i.test(aTrunc.line), false);
+
+  // --- the four arms print four different sentences, and every arm still holds
+  check("iid 32 the four arms are FOUR sentences, not one sentence with a name in it",
+    new Set([aStale.line, aMiss.line, aStub.line, aTrunc.line]).size, 4);
+  for (const [label, a] of [["stale", aStale], ["missing", aMiss], ["stub", aStub], ["truncated", aTrunc]] as const) {
+    says32(`iid 32 HOLD UNCHANGED [${label}]: the seat is told to post one line and HOLD`, a.line, "HOLD");
+    says32(`iid 32 HOLD UNCHANGED [${label}]: the shipped do-not-start clause is word-for-word the same`, a.line, WAKE_HOLD_TAIL);
+    check(`iid 32 DECISION UNCHANGED [${label}]: no arm hands back a path`, a.st.path, null);
+  }
+
+  // --- UNCHANGED-OUTCOME CONTROL, against the shipped expression rather than against my own new one.
+  // This is `wakePickPath` at 64d9f85 written out here, verbatim from the base face, so the comparison
+  // can report a difference: comparing the new function to itself proves nothing.
+  const basePick = (files: readonly RFS[], pathOf: Map<string, string>, nick: string, floorMs: number) => {
+    const exact = wakePathFor(c32, 200);
+    if (exact !== null) return exact;
+    const r = pickResumeHandoff(files, nick, floorMs, 200);
+    return r.ok && r.picked !== null ? pathOf.get(r.picked) ?? null : null;
+  };
+  const fresh: RFS = { name: STALE_NAME, bytes: 1812, mtimeMs: FLOOR + 60_000 };
+  const cases: Array<{ label: string; files: RFS[]; names: string[]; nick: string }> = [
+    // four refusals, one per arm
+    { label: "stale", files: [statOf(STALE_NAME)], names: [STALE_NAME], nick: "lane8" },
+    { label: "missing", files: [statOf(STALE_NAME)], names: [STALE_NAME], nick: "lane99" },
+    { label: "stub", files: [statOf(STUB_NAME)], names: [STUB_NAME], nick: "lane8" },
+    { label: "truncated", files: many, names: manyNames, nick: "lane8" },
+    // and the ADMITTED case: the control has to be able to say NO in both directions
+    { label: "admitted", files: [fresh], names: [STALE_NAME], nick: "lane8" },
+  ];
+  for (const c of cases) {
+    const now = arm(c.files, c.names, c.nick, FLOOR);
+    check(`iid 32 DECISION IDENTICAL [${c.label}]: the state's path equals the shipped expression's answer`,
+      now.st.path === basePick(c.files, pathOf32(c.names), c.nick, FLOOR), true);
+    check(`iid 32 and wakePickPath (the pinned projection) still agrees with it [${c.label}]`,
+      wakePickPath(c32, 200, c.files, pathOf32(c.names), c.nick, FLOOR), now.st.path);
+  }
+  const aOK = arm([fresh], [STALE_NAME], "lane8", FLOOR);
+  check("iid 32 NEGATIVE CONTROL for the control: the admitted sheet really does open the pointer",
+    aOK.st.path, join(d32, STALE_NAME));
+  check("iid 32 and an admitted sheet carries no refusal to print", aOK.st.refusal, null);
+
+  // --- the MISSING sentence a seat heard before this leg, word for word, still what it hears now
+  check("iid 32 the shipped MISSING sentence is unchanged (a caller with no state gets exactly the old line)",
+    wakeDirective(null),
+    `[tabichat][renew] this seat was renewed and NO RESUME file was found for it, so there is no ` +
+    `handoff to read. Post one line saying you woke with no handoff, then HOLD. Do not start work, ` +
+    `do not pick a venue, do not resume anything from memory — a renewed session has none.`);
+
+  // --- the LEAD arm carries the same distinction (iid 32 AC2 names the seat-facing claim, whoever reads it)
+  const lead32 = wakeDirective(null, "lane11", "", aStale.st.refusal);
+  check("iid 32 the lead arm does not claim it woke with NO handoff when a sheet was refused",
+    lead32.includes("with NO handoff"), false);
+  says32("iid 32 the lead arm names the refused sheet", lead32, STALE_NAME);
+  says32("iid 32 and its instruction is the shipped one, unchanged", lead32, "re-ship every dispatch that has an ack and no report. Do not pick your own next task.");
+  check("iid 32 NEGATIVE: the lead's MISSING arm still says NO handoff", wakeDirective(null, "lane11").includes("with NO handoff"), true);
+
+  // --- EXECUTED, through the act that speaks: what a renewed seat actually receives
+  const w32 = await runWake(c32, { fallbackPick: () => aStale.st });
+  says32("iid 32 EXECUTED: the delivered line names the refused sheet", w32.sent[0].content, STALE_NAME);
+  check("iid 32 EXECUTED: and does not say NO RESUME file was found", /no RESUME file was found/i.test(w32.sent[0].content), false);
+  check("iid 32 EXECUTED: the operator note says REFUSED, not NO handoff", w32.notes[0].t.includes("REFUSED"), true);
+  check("iid 32 EXECUTED: the operator note still says what the seat was told to do", w32.notes[0].t.includes("say so and hold"), true);
+  check("iid 32 EXECUTED: and the act reports no path — the renew decision is not this leg's to move",
+    w32.r, { sent: true, path: null });
+  const w32old = await runWake(c32, { fallbackPick: () => null });
+  check("iid 32 the pre-iid-32 caller shape (a bare path) still gets the old MISSING sentence",
+    w32old.sent[0].content.includes("NO RESUME file was found"), true);
+  rmSync(d32, { recursive: true, force: true });
+}
 
 // ─── iid 17 — the handoff audit, on a real temp dir ──────────────────────
 // The row's defect, reproduced at this face rather than asserted: a sheet that is fresh by mtime and

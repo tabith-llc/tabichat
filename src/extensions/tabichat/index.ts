@@ -106,7 +106,8 @@ import {
   leadHoldLine,
   shouldHoldBeforeRenew,
   wakePathFor,
-  wakePickPath,
+  type WakePickState,
+  wakePickState,
   wakeRenewedSeat,
   AUTO_RENEW_ENV,
   AUTO_RENEW_FLAG,
@@ -743,9 +744,9 @@ export default function (pi: ExtensionAPI) {
    * during the session that asked to be replaced", and pinning it as a parameter keeps a future
    * refactor from silently swapping in the new run's boot — the exact re-mint defect this shape names.
    */
-  const resumePickAt = (floorMs: number): string | null => {
+  const resumePickAt = (floorMs: number): WakePickState => {
     const { files, pathOf } = resumePathsOf();
-    return wakePickPath(resumeCandidates(), RESUME_MIN_BYTES, files, pathOf, nick, floorMs);
+    return wakePickState(resumeCandidates(), RESUME_MIN_BYTES, files, pathOf, nick, floorMs);
   };
 
   const handoffOnDisk = (): boolean => resumeScan().ok;

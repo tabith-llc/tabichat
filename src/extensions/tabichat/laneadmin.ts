@@ -70,6 +70,7 @@ import {
   legInName,
   LEG_ENV,
   pickResumeHandoff,
+  RESUME_SCAN_MAX,
   resumeBarRefusal,
   resumeFileRe,
   resolveResumeDir,
@@ -839,7 +840,78 @@ export const wakeLegNote = (
   return ` It names leg ${leg}${declared ? "" : `, which is READ, not checked — set ${LEG_ENV}=<n> in this seat's launcher and the bar compares it before a renew.`}`;
 };
 
-export const wakeDirective = (path: string | null, leadNick = "", legNote = ""): string => {
+/**
+ * The clause every no-handoff arm ends with. It is ONE const because it is ONE instruction: iid 32
+ * freezes what a seat DOES in every arm — it posts one line and holds — and a tail that drifts
+ * between the REFUSED and MISSING arms is a decision change dressed as a wording change.
+ */
+export const WAKE_HOLD_TAIL =
+  `Do not start work, do not pick a venue, do not resume anything from memory — a renewed session has none.`;
+
+/**
+ * What the wake pointer knew when it handed back no path (`iid 32`).
+ *
+ * The predicate `pickResumeHandoff` already answers with a reason, a count and a truncation flag, and
+ * `wakePickPath` used to keep only the path — so a seat whose sheet sat on disk and failed a floor was
+ * told "NO RESUME file was found", a literal claim the predicate had just disproved. This is the thing
+ * that now travels. It says WHY, never WHETHER: no field here is read by an admission decision.
+ */
+export interface WakeRefusal {
+  /** the sheet the scan refused, or null when no `RESUME-<nick>-*.md` matched at all */
+  name: string | null;
+  /** the predicate's own sentence — it names the file and the floor it was measured against */
+  reason: string;
+  /** how many of this nick's sheets the scan looked at */
+  scanned: number;
+  /** the scan stopped at `RESUME_SCAN_MAX`, so the answer is bounded, not complete */
+  truncated: boolean;
+  /** the dirs searched, in search order */
+  dirs: string[];
+}
+
+/** The pointer's full answer: the path if there is one, and the reason there is not. */
+export interface WakePickState {
+  path: string | null;
+  refusal: WakeRefusal | null;
+}
+
+/**
+ * Accept either shape a caller may hand the wake act: the bare path this dep carried before iid 32, or
+ * the pointer's own state. One boundary, one cast — `strict:false` does not narrow a `=== null` test out
+ * of a union, so the shape is tested with `typeof` and the projection is written down once.
+ */
+export const wakeStateOf = (fb: string | null | WakePickState): WakePickState =>
+  typeof fb === "object" && fb !== null ? fb : { path: fb as string | null, refusal: null };
+
+/** The dirs the pointer was given candidates from, in order and deduped — never a dir it did not search. */
+export const wakeSearchDirs = (candidates: ReadonlyArray<{ path: string }>): string[] => {
+  const out: string[] = [];
+  for (const c of candidates) {
+    const i = c.path.lastIndexOf("/");
+    const d = i < 0 ? "." : i === 0 ? "/" : c.path.slice(0, i);
+    if (!out.includes(d)) out.push(d);
+  }
+  return out;
+};
+
+/** "Searched A then B — scanned=2", the way the gate already names what it looked at. */
+const searchedNote = (r: WakeRefusal): string =>
+  `Searched ${r.dirs.length > 0 ? r.dirs.join(" then ") : "the searched dirs"} — scanned=${r.scanned} ` +
+  `candidate(s) for this seat` +
+  (r.truncated ? `, TRUNCATED at the ${RESUME_SCAN_MAX}-file cap` : "") + `.`;
+
+/** The noun the renewed LEAD is told it woke with: a refused sheet is not an absent one. */
+const wokePhrase = (refusal: WakeRefusal | null): string =>
+  refusal !== null && refusal.name !== null
+    ? `with a handoff that was REFUSED (${refusal.name})`
+    : `with NO handoff`;
+
+export const wakeDirective = (
+  path: string | null,
+  leadNick = "",
+  legNote = "",
+  refusal: WakeRefusal | null = null,
+): string => {
   // Two roles, one line, because the FIRST act of a renewed seat differs by what is waiting on it.
   // A worker reads its notes and holds. A LEAD announces itself again FIRST — lanes may be holding
   // finished verdicts addressed to a nick that was gone a moment ago, and a verdict filed by nobody
@@ -852,17 +924,23 @@ export const wakeDirective = (path: string | null, leadNick = "", legNote = ""):
       `finished verdicts addressed to a nick that was gone a moment ago. `;
     return path === null
       ? restore +
-        `THEN say plainly that you woke with NO handoff, read the ledger files, and re-ship every dispatch ` +
-        `that has an ack and no report. Do not pick your own next task.`
+        `THEN say plainly that you woke ${wokePhrase(refusal)}, read the ledger files, and re-ship every dispatch ` +
+        `that has an ack and no report. Do not pick your own next task.` +
+        (refusal !== null ? ` ${searchedNote(refusal)}` : "")
       : restore +
         `THEN read your handoff at ${path}, read the report directory, and re-ship every dispatch that has an ` +
         `ack and no report. A handoff says where you were; a lane's report says what it finished — neither ` +
         `says what to do next.` + legNote;
   }
+  if (path === null && refusal !== null && refusal.name !== null)
+    return `[tabichat][renew] this seat was renewed. A RESUME file for it WAS found and REFUSED: ` +
+      `${refusal.name} — ${refusal.reason} ${searchedNote(refusal)} ` +
+      `So there is no handoff for you to read. Post one line saying you woke with a REFUSED handoff and name ` +
+      `the file, then HOLD. ${WAKE_HOLD_TAIL}`;
   return path === null
     ? `[tabichat][renew] this seat was renewed and NO RESUME file was found for it, so there is no ` +
-      `handoff to read. Post one line saying you woke with no handoff, then HOLD. Do not start work, ` +
-      `do not pick a venue, do not resume anything from memory — a renewed session has none.`
+      `handoff to read. Post one line saying you woke with no handoff, then HOLD. ${WAKE_HOLD_TAIL}` +
+      (refusal !== null ? ` ${searchedNote(refusal)}` : "")
     : `[tabichat][renew] this seat was renewed. Your handoff is ${path}. Read it, then post one line ` +
       `("renewed, holding") and WAIT for a dispatch. A handoff says where you were; it does not say ` +
       `what you are authorised to do next.` + legNote;
@@ -1152,7 +1230,7 @@ export const wakeRenewedSeat = async (
      * fast path misses, the pointer asks this and believes it. Optional so existing callers and
      * gate cells keep their exact shape.
      */
-    fallbackPick?: () => string | null;
+    fallbackPick?: () => string | null | WakePickState;
     /** where a failure goes: stderr on a live seat, a capture array in the gate */
     stderr?: (text: string) => void;
     /** print a stack only when the env says so — a stack in a lane's window is an artifact */
@@ -1164,6 +1242,7 @@ export const wakeRenewedSeat = async (
 ): Promise<{ sent: boolean; path: string | null; error?: string }> => {
   try {
     let path = wakePathFor(deps.resumeCandidates(), deps.minBytes);
+    let refusal: WakeRefusal | null = null;
     // An exact-name miss used to be the whole answer, and the renewed seat was told
     // "NO RESUME file was found" while its handoff sat on disk (the first live run of this path).
     // The nick+freshness scan is the same predicate the gate already trusts
@@ -1172,15 +1251,22 @@ export const wakeRenewedSeat = async (
     // not, so the fallback is guarded here and degrades to the old null answer.
     if (path === null && deps.fallbackPick) {
       try {
-        path = deps.fallbackPick();
+        // A caller that hands back only a path (the shape this dep had before iid 32) gets the plain
+        // MISSING sentence; a caller that hands back the state gets the arm it computed. Both keep
+        // compiling, so no shipped caller is forced to change to get its seat told the truth.
+        const st = wakeStateOf(deps.fallbackPick());
+        path = st.path;
+        refusal = st.refusal;
       } catch {
         path = null;
       }
     }
-    await next.sendUserMessage(wakeDirective(path, deps.leadNick ?? "", wakeLegNote(path)), { deliverAs: WAKE_DELIVER_AS });
+    await next.sendUserMessage(wakeDirective(path, deps.leadNick ?? "", wakeLegNote(path), refusal), { deliverAs: WAKE_DELIVER_AS });
     next.ui?.notify?.(
       path === null
-        ? "[tabichat][renew] woke with NO handoff — told the seat to say so and hold"
+        ? refusal !== null && refusal.name !== null
+          ? `[tabichat][renew] woke with its handoff REFUSED — ${refusal.name} — told the seat to say so and hold`
+          : "[tabichat][renew] woke with NO handoff — told the seat to say so and hold"
         : `[tabichat][renew] wake line sent — handoff at ${path}`,
       path === null ? "warning" : "info",
     );
@@ -1229,7 +1315,42 @@ export const wakePathFor = (
  * `pickResumeHandoff` answers with a NAME; the wake line needs a PATH, so the caller supplies the
  * name->path map from its own dir walk (`index.ts:resumePathsOf`). A pick whose path is missing
  * (raced away between stat and map) degrades to null, never to a phantom path.
+ *
+ * The PATH is still the whole decision (`iid 32`): `refusal` is printed, never obeyed, and no floor,
+ * byte bar or `ok` value is read from it. That is what keeps this a reporting change rather than a
+ * second admission rule.
  */
+export const wakePickState = (
+  candidates: ReadonlyArray<{ path: string; bytes: number | null }>,
+  minBytes: number,
+  files: readonly ResumeFileStat[],
+  pathOf: ReadonlyMap<string, string>,
+  nick: string,
+  floorMs: number,
+): WakePickState => {
+  const exact = wakePathFor(candidates, minBytes);
+  if (exact !== null) return { path: exact, refusal: null };
+  const r = pickResumeHandoff(files, nick, floorMs, minBytes);
+  const dirs = wakeSearchDirs(candidates);
+  if (!r.ok || r.picked === null)
+    return { path: null, refusal: { name: r.picked, reason: r.reason, scanned: r.scanned, truncated: r.truncated, dirs } };
+  const path = pathOf.get(r.picked) ?? null;
+  if (path !== null) return { path, refusal: null };
+  // The scan named a sheet the dir walk no longer holds — raced away between stat and map. It is still
+  // not an absent file, so it does not get the absent sentence; the pinning cells keep the PATH null.
+  return {
+    path: null,
+    refusal: {
+      name: r.picked,
+      reason: `it was picked (${r.reason}) but the path was gone when the pointer looked for it`,
+      scanned: r.scanned,
+      truncated: r.truncated,
+      dirs,
+    },
+  };
+};
+
+/** The path-only projection of `wakePickState` — the shape pinned by the F2 cells of iid 17. */
 export const wakePickPath = (
   candidates: ReadonlyArray<{ path: string; bytes: number | null }>,
   minBytes: number,
@@ -1237,12 +1358,7 @@ export const wakePickPath = (
   pathOf: ReadonlyMap<string, string>,
   nick: string,
   floorMs: number,
-): string | null => {
-  const exact = wakePathFor(candidates, minBytes);
-  if (exact !== null) return exact;
-  const r = pickResumeHandoff(files, nick, floorMs, minBytes);
-  return r.ok && r.picked !== null ? pathOf.get(r.picked) ?? null : null;
-};
+): string | null => wakePickState(candidates, minBytes, files, pathOf, nick, floorMs).path;
 
 /**
  * THE LEAD HOLD.
