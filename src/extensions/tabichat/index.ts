@@ -133,7 +133,15 @@ import {
   type AdminMsg,
   SUPERSEDED_MARK,
 } from "./laneadmin.ts";
-import { appendExitLine, endStateOf, exitLine, EXIT_LOG_DEFAULT, type EndState } from "./exitlog.ts";
+import {
+  endStateOf,
+  exitRequester,
+  piOwnWord,
+  resolveExitLog,
+  writeExitRecord,
+  type EndState,
+  type ExitRecord,
+} from "./exitlog.ts";
 import {
   deliveryClass,
   parseSteerNicks,
@@ -255,6 +263,15 @@ import {
 const RENEW_INFLIGHT_KEY = Symbol.for("tabichat.renewInflight");
 const RENEW_SETTLED_KEY = Symbol.for("tabichat.renewSettled");
 const AUTO_RENEWED_KEY = Symbol.for("tabichat.autoRenewed");
+
+/**
+ * The cause string off a `{ ok: true } | { ok: false; reason: string }` verdict, read without adding
+ * an instance of the narrowing debt `tools/typecheck_ext.ts` already lists: under the scoped
+ * `strict: false` the discriminant does not narrow, so a plain `v.reason` is a TS2339 wherever the
+ * shipped lines already take one. This is a read of the same property, not a different verdict, and it
+ * returns "" rather than inventing a word when a refusal carries no reason.
+ */
+const refusalCause = (v: { ok: boolean; reason?: string }): string => String(v.reason ?? "");
 
 /**
  * THE THREE SHAPES A LINE CAN TAKE, named (audit `iid 11`). The row was filed against an emitter that
@@ -563,6 +580,64 @@ export default function (pi: ExtensionAPI) {
   let handedOff = false;
   let pendingAdmin: AdminAction | null = null;
   let pendingBy = "";
+
+  /**
+   * THE LANE-TRANSITION RECORD: one breadcrumb carrying where it was written (`src`), who asked for
+   * the transition (`by`), and what came of it (`outcome`, with a refusal's cause string). Those were
+   * three asks; they are one line, because an operator asks one question - what happened to this lane?
+   *
+   * The sink is resolved from `RESUME_RES`, the decision the RESUME bar already made, so the handoff
+   * dir and this audit dir cannot disagree about where this box's durable dir is. `MQTT_EXIT_LOG` still
+   * wins outright, and `/tmp` is still the answer where nothing durable is configured.
+   */
+  const EXIT_SINK = resolveExitLog(
+    process.env as Record<string, string | undefined>,
+    RESUME_RES,
+  );
+  // Who asked, stamped by the door that opened. Cleared when it is read at the exit, and by any
+  // refusal, so a request that never became a transition is never blamed for the next lane's exit.
+  let renewBy: string | null = null;
+  const takeRequester = (piReason: string): string => {
+    const who = renewBy;
+    renewBy = null;
+    return who ?? piOwnWord(piReason);
+  };
+  type Tell = (text: string, level?: string) => void;
+  /**
+   * One record write. Never throws, and a durable path that refuses is reported, not hidden. The tell
+   * is the caller's UI when a caller has one live; elsewhere it goes through `notifySafely`, which is
+   * the house way to speak near a session boundary and cannot itself become a crash vector — the same
+   * reason the writer cannot throw.
+   */
+  const logExit = (r: ExitRecord, tell?: Tell) => {
+    const res = writeExitRecord(r, EXIT_SINK);
+    const say = (text: string, level?: string) => (tell ? tell(text, level) : notifySafely(null, text, level));
+    if (!res.ok) say(`[tabichat][exitlog] cannot write ${res.path}: ${res.error}`, "warning");
+    else if (res.degraded)
+      say(
+        `[tabichat][exitlog] durable record path refused - the line is in ${res.path} instead (${res.degraded})`,
+        "warning",
+      );
+    return res;
+  };
+  const logRenew = (action: string, outcome: string, by: string, cause: string, tell?: Tell) =>
+    logExit(
+      {
+        kind: "renew",
+        pid: process.pid,
+        nick,
+        room,
+        reason: action,
+        by,
+        outcome,
+        cause: cause || undefined,
+        lastTurn,
+        // Not this line's question, and leaving it null is what stops `by` from being re-derived
+        // from a percent - the inference this record exists to replace.
+        ctxPercent: null,
+      },
+      tell,
+    );
   /**
    * tabichat#10 — retained control-child publishes this lane handed the broker and has not seen
    * come back. Factory-scoped like `handedOff` above: the publisher writes it, the inbound callback
@@ -794,9 +869,12 @@ export default function (pi: ExtensionAPI) {
     // fork. The authoritative stamp+clear lives in the renew COMMAND handler below (every door runs
     // through it); this early read exists so a REMOTE requester gets a named refusal rather than a
     // silence and a 15 s timeout. laneadmin.ts:renewInFlightRefusal owns the decision, both halves.
+    const who = exitRequester(by);
+    renewBy = who;
     const latch = renewInFlightRefusal(RENEW_INFLIGHT.get(nick) ?? null, Date.now());
     if (!latch.ok) {
       ctx.ui.notify(`[tabichat][laneadmin] ${latch.reason}`, "warning");
+      logRenew("renew", "refused", who, refusalCause(latch));
       answer?.("refused", latch.reason);
       return;
     }
@@ -805,13 +883,19 @@ export default function (pi: ExtensionAPI) {
     const settled = renewSettledRefusal(RENEW_SETTLED.get(nick) ?? null, Date.now());
     if (!settled.ok) {
       ctx.ui.notify(`[tabichat][laneadmin] ${settled.reason}`, "warning");
+      logRenew("renew", "refused", who, refusalCause(settled));
       answer?.("refused", settled.reason);
       return;
     }
+    // Past every door this route owns. The handler below still has its own latch, and a
+    // `dispatched` line is only written when a session was actually replaced.
+    logRenew("renew", "admitted", who, "");
     try {
       await pi.sendUserMessage(RENEW_COMMAND, { expandPromptTemplates: true });
     } catch (e) {
-      ctx.ui.notify(`[tabichat][laneadmin] ${renewDispatchFailed(String(e))}`, "warning");
+      const why = renewDispatchFailed(String(e));
+      ctx.ui.notify(`[tabichat][laneadmin] ${why}`, "warning");
+      logRenew("renew", "refused", who, why);
     }
   };
 
@@ -869,6 +953,14 @@ export default function (pi: ExtensionAPI) {
       if (v.speak) {
         ctx.ui.notify(`[tabichat][laneadmin] refused — ${v.reason}`, "warning");
         answerAdmin("refused", v.reason);
+        // The cause string, verbatim. This is the one refusal an operator could not find afterwards
+        // at all: it is decided here, in the lane, and reaches nobody but the terminal.
+        logRenew(
+          String(msg.action ?? "?"),
+          "refused",
+          exitRequester((msg.by ?? "").trim()),
+          refusalCause(v),
+        );
       }
       return;
     }
@@ -897,7 +989,6 @@ export default function (pi: ExtensionAPI) {
   // makes a clean run after an errored one clear the pending note instead of carrying it.
   let pendingUpstreamNote: string | null = null;
   let startedAt = 0;
-  const EXIT_LOG = process.env.MQTT_EXIT_LOG || EXIT_LOG_DEFAULT;
   // The `ask_owner` tool is deliberately absent. An owner ask is plain text typed in the
   // lane's own terminal, not a registered tool. Nothing registers that tool name any more, and no other file in
   // this extension uses the "[ask_owner]" notice tag.
@@ -2801,37 +2892,41 @@ export default function (pi: ExtensionAPI) {
     startedAt = Date.now();
     lastTurn = "unknown";
     const usage = ctx.getContextUsage();
-    const res = appendExitLine(
-      EXIT_LOG,
-      exitLine({
+    const reason = String((event as { reason?: string }).reason ?? "?");
+    logExit(
+      {
         kind: "start",
         pid: process.pid,
         nick,
         room,
-        reason: String((event as { reason?: string }).reason ?? "?"),
+        reason,
+        by: piOwnWord(reason),
         lastTurn: "unknown",
         ctxPercent: usage?.percent ?? null,
-      }),
+      },
+      (t, l) => ctx.ui.notify(t, l),
     );
-    if (!res.ok) ctx.ui.notify(`[tabichat][exitlog] cannot write ${EXIT_LOG}: ${res.error}`, "warning");
   });
 
   pi.on("session_shutdown", async (event, ctx) => {
     const usage = ctx.getContextUsage();
-    const res = appendExitLine(
-      EXIT_LOG,
-      exitLine({
+    const reason = String((event as { reason?: string }).reason ?? "?");
+    logExit(
+      {
         kind: "exit",
         pid: process.pid,
         nick,
         room,
-        reason: String((event as { reason?: string }).reason ?? "?"),
+        reason,
+        // pi calls a typed /renew, an auto-renew and a remote admin rotate the same word `new`; the
+        // door that opened is what tells them apart, and it is read (and cleared) here.
+        by: takeRequester(reason),
         lastTurn,
         ctxPercent: usage?.percent ?? null,
         uptimeMs: startedAt ? Date.now() - startedAt : undefined,
-      }),
+      },
+      (t, l) => ctx.ui.notify(t, l),
     );
-    if (!res.ok) ctx.ui.notify(`[tabichat][exitlog] cannot write ${EXIT_LOG}: ${res.error}`, "warning");
     // SAFETY VALVE (option B): a seat that dies must not take held mentions with it. They were
     // acked to their senders on arrival, so a silent drop would be a lie on the wire. Hand them
     // back to pi's own queue path and say so, loudly, in the terminal that is closing.
@@ -2920,6 +3015,11 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("renew", {
     description: "start a fresh session now (the door both the human and a remote renew request open)",
     handler: async (_args, ctx) => {
+      // WHO ASKED, settled at the one door every renew passes. A remote request or an auto-renew
+      // arrives with the stamp its door left; a human at a keyboard leaves nothing, and `typed` is
+      // the honest answer rather than a guess from the neighbouring percent.
+      const who = renewBy ?? "typed";
+      renewBy = who;
       // THE LATCH, and it is authoritative HERE rather than only in runAdmin, because this handler is
       // the one door every renew in the process actually passes through — human /renew, remote admin
       // request and auto-renew at the floor all arrive here. Check-then-stamp with NO await between:
@@ -2938,12 +3038,14 @@ export default function (pi: ExtensionAPI) {
         if (!settled.ok) {
           ctx.ui.notify(`[tabichat][renew] ${settled.reason}`, "warning");
           diag("WARN", `[tabichat][renew] ${settled.reason}`);
+          logRenew("renew", "refused", who, refusalCause(settled));
           return;
         }
         const stamp = RENEW_INFLIGHT.get(nick) ?? null;
         const latch = renewInFlightRefusal(stamp, Date.now());
         if (!latch.ok) {
           ctx.ui.notify(`[tabichat][renew] ${latch.reason}`, "warning");
+          logRenew("renew", "refused", who, refusalCause(latch));
           // TWO CHANNELS, and this refusal is exactly the class that needs them: a transient
           // toast is unreadable after the fact, and a REFUSAL is a decision somebody must be able
           // to find later. The second channel is the durable diagnostic file now, not the terminal
@@ -3027,12 +3129,13 @@ export default function (pi: ExtensionAPI) {
           // the dead `pi.sendUserMessage` and be re-parked instead of delivered.
           drainPark?.("renew re-arm");
           next.ui.notify("[tabichat][renew] new session started", "info");
+          logRenew("renew", "dispatched", who, "");
           // This is the wake half: a renewed seat is an ERASED seat, and
           // nothing above makes it read its own handoff — a seat woke at a fresh prompt with
           // RESUME-<lane>-*.md already on disk and pi told it "no prior context". The decision and the
           // delivery live in laneadmin.ts:wakeRenewedSeat so the gate can EXECUTE them against a fake
           // next, not grep for them; it never throws, so a cosmetic miss cannot become a dead seat.
-          await wakeRenewedSeat(next, {
+          const wake = await wakeRenewedSeat(next, {
             resumeCandidates,
             minBytes: RESUME_MIN_BYTES,
             // On an exact-name miss the pointer runs the nick+freshness scan under
@@ -3045,12 +3148,21 @@ export default function (pi: ExtensionAPI) {
             stderr: (t) => console.error(t),
             stackEnvOn: process.env.TABICHAT_ERR_STACK === "1",
           });
+          // A renewed seat that woke with no handoff in front of it is the outcome this record exists
+          // for: invisible in the room, absent from diag, and gone from the transcript.
+          if (wake.sent && wake.path === null)
+            logRenew("renew", "woke-with-no-path", who, "");
+          else if (!wake.sent)
+            logRenew("renew", "woke-with-no-path", who, wake.error ?? "wake injection failed");
         },
       });
       // `cancelled` means no replacement happened, so this ctx is still the live one and safe to use.
       if (r.cancelled) {
         RENEW_INFLIGHT.delete(nick);
         ctx.ui.notify("[tabichat][renew] cancelled — the session change did not happen", "warning");
+        // No transition happened, so the attempt ends here and takes its stamp with it - otherwise
+        // the next plain quit of this seat would be filed under `typed`.
+        logRenew("renew", "refused", who, "cancelled — the session change did not happen");
       } else if (!rearmed) {
         // The session WAS replaced and withSession never ran: the handle is stale and the next
         // inbound line would have killed the seat. There is NO usable UI here — a dead ctx cannot

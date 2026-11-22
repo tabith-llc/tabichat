@@ -412,8 +412,17 @@ the lead or the owner; `MQTT_MENTION_MERGE` (default ON — set `0` to restore
 one pi queue block per mention) and `MQTT_HELD_FLUSH_MAX_CHARS` (default
 24000) — the held-mention collapse below; `MQTT_HB_MS` (default 30000, floor
 5000) —
-presence heartbeat; `MQTT_EXIT_LOG` (default
-`/tmp/tabichat/lane-exits.log`) — where a lane records how it ended;
+presence heartbeat; `MQTT_EXIT_LOG` — where a lane keeps its transition
+record: a start line, an exit line, and one line per renewal outcome. Set it
+and it is used exactly, over everything else. Unset, the record sits beside the
+durable RESUME directory the seat resolved (that directory's
+`lane-exits.log`), and where nothing durable is configured it stays in the
+scratch fallback `/tmp/tabichat/lane-exits.log`. Every line carries the rule
+that placed it (`src`), who asked for the transition (`by` — `typed`, `auto`,
+`admin:<nick>`, or pi's own word where nobody was asked), and what came of it
+(`outcome`, and a refusal carries its cause in words). A durable place that
+cannot be written sends the line to the scratch file with that degradation
+inside the line, and never fails a lane that was only trying to say goodbye;
 `MQTT_POST_MAX` (default 2500; `0` or less turns the cap off) — the length a
 lane's own `chat_post` may reach before it is refused; the owner's nick is
 exempt and posts without a limit;
