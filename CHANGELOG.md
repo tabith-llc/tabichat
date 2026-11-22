@@ -49,6 +49,7 @@
 
 ### Fixed
 
+- A renewed seat that had a handoff on disk and was told "NO RESUME file was found" now hears what the tool already knew: the sheet's name, the floor it fell under, how many candidates were scanned and which dirs were searched, with the same instruction to post one line and hold. An empty dir still reads as empty — the two states no longer share one sentence (tabichat#32, leg 1809)
 - `check_attributions.sh` now says which baseline it compared against and falls back to the previous release tag when your clone has no development branch, instead of refusing the whole install
 - `enable_hook_chain.sh --check` tells the truth on a plain machine: it reports NOT ARMED, names the paths it looked at, and still writes nothing
 - The checks' own test harnesses create throwaway hook directories of their own, so a green run no longer depends on your machine's global git configuration
