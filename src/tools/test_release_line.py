@@ -24,8 +24,9 @@ refused rather than assumed.
 Two faces, stated because they disagree and only one of them is the rule's denominator:
 
 * **The declared version is the newest release tag**, not this tree's manifest plate. At this tip the
-  plate reads `0.1.3` while the newest tag, and `colorado/main`, read `0.1.4` — a development-line lag
-  booked as its own defect row, not a reason to hold `dev` red. The plate value is printed beside the
+  plate reads `0.1.3` while the newest tag, and the `main` face of this repo's sole write authority,
+  read `0.1.4` — a development-line lag booked as its own defect row, not a reason to hold `dev` red.
+  The plate value is printed beside the
   tag so the lag stays visible in every run rather than vanishing into a passing check.
 * **The date is a value, not a typography.** The README carries the ISO form; the served page carries
   `Version 0.1.4 released November 9, 2026`. Both name the same calendar day, so the long form is parsed

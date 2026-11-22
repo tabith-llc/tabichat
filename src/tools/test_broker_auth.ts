@@ -13,12 +13,24 @@
 // none of them is visible to a reader, and two of them would have stopped the broker starting at
 // all, i.e. taken the room down including the seat that applied it.
 //
-// SCOPE, stated because a green here is easy to over-read. The fixture is mosquitto 2.1.2 in a
-// container on 127.0.0.1; the fleet's broker measured `mosquitto version 2.0.21` (read from
-// `$SYS/broker/version`, not from a shell — no lane has a shell on the broker host). So these cells prove
-// the SHAPE and the option NAMES as written, and they prove NOTHING about a live broker, which this
-// leg never touched (the fence here is the artifact only). The version figure and the `use_subject_as_username`
-// availability are separately evidenced in the report.
+// SCOPE, stated because a green here is easy to over-read. The fixture is mosquitto in a container on
+// 127.0.0.1, and the image the fixture script names resolves to a floating tag — so what this file was
+// written against is not necessarily what it runs today, and the honest version claim here is a command.
+// Re-derived at this pen, 2026-11-20T20:56Z:
+//   docker run --rm --entrypoint mosquitto eclipse-mosquitto:2 -h | head -1   → mosquitto version 2.1.4
+//   docker image inspect --format '{{json .RepoDigests}}' eclipse-mosquitto:2 → the same build, by digest
+//   dpkg -s mosquitto | grep ^Version, read on the broker host               → 2.1.2-0mosquitto1~trixie1
+// Those are three different objects and only two of them are the same number: the third is what the host
+// has INSTALLED, and a host upgraded without restarting its daemon is where that parts company with what
+// the daemon itself reports. A running daemon answers `$SYS/broker/version`, which read 2.1.4 for that
+// image on the same day. This leg's cells run the container, so the container's own build is the figure
+// that bounds what they show. The older pair of claims in this comment — a 2.1.2 fixture, and a broker
+// measured at 2.0.21 from `$SYS` because "no lane has a shell on the broker host" — is superseded:
+// docs/broker/README.md, section "Version pre-flight: three objects, three commands", holds the host
+// reading, the image reading, and the fact that a lane shell on that broker host does exist.
+// So these cells prove the SHAPE and the option NAMES as written, and they prove NOTHING about a live
+// broker, which this leg never touched (the fence here is the artifact only). The
+// `use_subject_as_username` availability is separately evidenced in the report.
 //
 // THE PAIRED-NEGATIVE LAW, applied literally. Every refusal sits beside the pass it must not be
 // confused with, and each refusal also names its CAUSE from the BROKER'S OWN LOG, because a
@@ -379,7 +391,9 @@ const stamp = () => new Date(since).toISOString().slice(11, 19);
 
   teardown();
   console.log(`\n${failed ? `${failed} FAILED of ${ran}` : `all ${ran} physical checks pass`}`);
-  console.log("SCOPE: a loopback mosquitto 2.1.2 on 127.0.0.1 running the artifact's bytes. These");
-  console.log("cells say NOTHING about any LIVE broker, which this leg never touched.");
+  console.log("SCOPE: a loopback mosquitto on 127.0.0.1, in the container image the fixture names. That");
+  console.log("tag floats, so the build is a command, not a number printed here: `docker exec");
+  console.log("<container> mosquitto -h | head -1`. These cells say NOTHING about any LIVE broker, which");
+  console.log("this leg never touched.");
   process.exitCode = failed ? 1 : 0;
 })();
