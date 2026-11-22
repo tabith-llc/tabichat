@@ -160,6 +160,56 @@ export const exitRequester = (by: string): string =>
 export const piOwnWord = (piReason: string): string => `unknown (pi says ${piReason})`;
 
 /**
+ * THE ASKER LEDGER - one seat's `by` stamp, held in one object, so the rule the record rests on is a
+ * mechanism rather than a statement somebody has to remember at every exit.
+ *
+ * WHY THIS EXISTS. The first face kept the asker in a bare `let` and cleared it where a refusal
+ * `return`ed - and there were six ways a renew can end without a transition: the in-flight latch and
+ * the settle window on the remote/auto door, the `catch` around the dispatch on that door (the one
+ * that falls out of the function without saying `return`), the two latch arms on the command door, and
+ * the cancelled arm where pi refused the session change. None of them cleared it, so the asker of a
+ * refused request stayed armed and the NEXT line the seat wrote claimed an asker that never asked -
+ * the record's own subject, wrong (graded as D1 at leg 1812, revised at leg 1815).
+ *
+ * Here an asker is given back as its refusal's record is written, so a seventh path cannot be
+ * forgotten about, and an outcome word this file has never heard behaves like a refusal rather than
+ * like an asker: the fail-safe direction is a line that says pi's own word, never a line that names
+ * the wrong human.
+ */
+export type AskerLedger = {
+  /** who is armed right now; null when no door has armed one */
+  current: () => string | null;
+  /** a door opened: arm this asker, and hand back the word the record uses */
+  stamp: (by: string) => string;
+  /** an outcome line was written for `by`. Keep the asker only where a transition really is happening. */
+  settled: (outcome: string, by: string) => void;
+  /** the session is ending: read the armed asker once, then disarm. */
+  readAtExit: (piReason: string) => string;
+};
+
+/** The outcomes that prove a transition is on its way, so the exit line must still name its asker. */
+const KEEPS_ASKER = new Set(["admitted", "dispatched", "woke-with-no-path"]);
+
+export const makeAskerLedger = (): AskerLedger => {
+  let armed: string | null = null;
+  return {
+    current: () => armed,
+    stamp: (by: string): string => {
+      armed = by;
+      return by;
+    },
+    settled: (outcome: string, by: string): void => {
+      if (!KEEPS_ASKER.has(outcome) && armed === by) armed = null;
+    },
+    readAtExit: (piReason: string): string => {
+      const who = armed;
+      armed = null;
+      return who ?? piOwnWord(piReason);
+    },
+  };
+};
+
+/**
  * WHERE the record goes, in one pure function - and it reuses the decision the RESUME bar already
  * made (`ctxwarn.ts:resolveResumeDir`) rather than resolving a directory a second time, because two
  * implementations are how the handoff dir and the audit dir start disagreeing about where this box's

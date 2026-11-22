@@ -18,9 +18,11 @@ import {
   EXIT_LOG_BASENAME,
   EXIT_LOG_DEFAULT,
   EXIT_LOG_ENV,
+  makeAskerLedger,
   piOwnWord,
   resolveExitLog,
   writeExitRecord,
+  type AskerLedger,
   type EndMessage,
   type ExitRecord,
   type ExitSink,
@@ -308,6 +310,113 @@ check(
 );
 
 rmSync(leg1810, { recursive: true, force: true });
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// leg 1815 · D1 — the asker a REFUSED renew must give back (revision of leg 1810).
+// At d4999b1f the stamp was cleared only where an exit read it, so every one of the six ways a renew
+// can end without a transition — the in-flight latch and the settle window on the remote/auto door,
+// the dispatch `catch` on that door, the two latch arms on the command door, and the cancelled arm —
+// left an asker armed, and the next line the seat wrote named it. These cells run the ledger the
+// record now uses; the words each one asserts are the words `index.ts` writes into `by`.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+/** one attempt through a door: arm the asker, then record the outcome the door decided. */
+const askArm = (l: AskerLedger, by: string, outcome: string): void => {
+  const who = l.stamp(by);
+  l.settled(outcome, who);
+};
+/** what the seat's exit line would say, built the way `index.ts` builds it. */
+const exitBy = (l: AskerLedger, piReason: string): string =>
+  JSON.parse(exitLine({ ...rec, kind: "exit", reason: piReason, by: l.readAtExit(piReason) })).by;
+
+// A — an accepted renew after a refused one: the exit names the ACCEPTED asker, never the refused one's.
+const A1815 = makeAskerLedger();
+askArm(A1815, exitRequester("stranger"), "refused"); // a remote ask the gate turned down
+askArm(A1815, exitRequester("wren"), "admitted");
+const a1815 = exitBy(A1815, "new");
+check("A: the exit of an accepted renew names the ACCEPTED request's asker", a1815, "admin:wren");
+check("A: and holds nothing of the request that was refused before it", a1815.includes("stranger"), false);
+
+// B — a refused renew, then a pi-owned exit. This is the cell the anchor face fails.
+const B1815 = makeAskerLedger();
+askArm(B1815, "typed", "refused");
+check("B: a human quit after a refused renew keeps pi's own word and claims no asker", exitBy(B1815, "quit"), "unknown (pi says quit)");
+check("B: the ledger itself is empty the moment the refusal is recorded", B1815.current(), null);
+
+// C — a refused renew, then a remote-asked exit: one name, the right one.
+const C1815 = makeAskerLedger();
+askArm(C1815, "typed", "refused");
+askArm(C1815, exitRequester("wren"), "admitted");
+const c1815 = exitBy(C1815, "new");
+check("C: a remotely asked transition names the remote asker", c1815, "admin:wren");
+check("C: and ONLY that one — the refused `typed` ask is gone", c1815 === "typed", false);
+
+// D — two refusals in a row, of two different askers, then an accepted renew: no residue from either.
+const D1815 = makeAskerLedger();
+askArm(D1815, exitRequester("wren"), "refused");
+askArm(D1815, "auto", "refused");
+check("D: two refusals leave nothing behind for the next exit", exitBy(D1815, "quit"), "unknown (pi says quit)");
+askArm(D1815, "auto", "admitted");
+check("D: and an accepted renew after them is still attributed", exitBy(D1815, "new"), "auto");
+
+// The keep-set: a transition that IS happening must NOT be stripped of its asker by this fix.
+for (const keep of ["admitted", "dispatched", "woke-with-no-path"])
+  check(`D1 the keep-set: \`${keep}\` still owes the exit line its asker`, ((l) => (askArm(l, "typed", keep), l.current()))(makeAskerLedger()), "typed");
+check(
+  "D1 the keep-set: and the exit of that transition reads it once and disarms",
+  (() => { const l = makeAskerLedger(); askArm(l, "admin:wren", "dispatched"); return [l.readAtExit("new"), l.current()]; })(),
+  ["admin:wren", null],
+);
+
+// The two paired negatives — a clear that was too eager is the same defect wearing another hat.
+check(
+  "D1 NEGATIVE: an outcome word this file has never heard clears the asker rather than letting it linger",
+  (() => { const l = makeAskerLedger(); l.stamp("typed"); l.settled("a-word-nobody-typed-yet", "typed"); return l.current(); })(),
+  null,
+);
+check(
+  "D1 NEGATIVE: a refusal recorded for some OTHER asker does not disarm the one in flight (the gate refuses a bystander's request without stamping, and must not spend another ask)",
+  (() => { const l = makeAskerLedger(); l.stamp("admin:wren"); l.settled("refused", "admin:stranger"); return l.current(); })(),
+  "admin:wren",
+);
+check(
+  "D1 and the same call, for the asker that IS armed, does clear",
+  (() => { const l = makeAskerLedger(); l.stamp("admin:wren"); l.settled("refused", "admin:wren"); return l.current(); })(),
+  null,
+);
+
+// E — THE MANDATORY CONTROL: the battery can fail. The pre-fix face, written out as it was at
+// d4999b1f: a bare `let`, read and cleared ONLY by the exit, and NOTHING handing the asker back.
+// `settled` below is D1 in one statement — delete the clear from the fixed ledger and these two cells
+// are what a reviewer sees go red.
+const seed1810 = (): AskerLedger => {
+  let renewBy: string | null = null;
+  return {
+    current: () => renewBy,
+    stamp: (by: string) => { renewBy = by; return by; },
+    settled: () => undefined,
+    readAtExit: (piReason: string) => {
+      const who = renewBy;
+      renewBy = null;
+      return who ?? piOwnWord(piReason);
+    },
+  };
+};
+const cellBPredicate = (l: AskerLedger): boolean => {
+  askArm(l, "typed", "refused");
+  return l.readAtExit("quit") === piOwnWord("quit");
+};
+check(
+  "E THE SEED reproduces D1: on the pre-fix face a quit claims an asker that never asked",
+  (() => { const l = seed1810(); askArm(l, "typed", "refused"); return l.readAtExit("quit"); })(),
+  "typed",
+);
+check("E cell B's own predicate is FALSE on the seeded face — so it can go red", cellBPredicate(seed1810()), false);
+check("E and TRUE on the fixed ledger — so what moved is the code, not the assertion", cellBPredicate(makeAskerLedger()), true);
+check(
+  "E the seeded face and the fixed face differ on ONE arm only (the clear), same words otherwise",
+  [seed1810().stamp("auto"), makeAskerLedger().stamp("auto")],
+  ["auto", "auto"],
+);
 rmSync(dir, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nall checks pass");

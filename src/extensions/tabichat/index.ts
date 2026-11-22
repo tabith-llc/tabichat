@@ -136,6 +136,7 @@ import {
 import {
   endStateOf,
   exitRequester,
+  makeAskerLedger,
   piOwnWord,
   resolveExitLog,
   writeExitRecord,
@@ -596,12 +597,10 @@ export default function (pi: ExtensionAPI) {
   );
   // Who asked, stamped by the door that opened. Cleared when it is read at the exit, and by any
   // refusal, so a request that never became a transition is never blamed for the next lane's exit.
-  let renewBy: string | null = null;
-  const takeRequester = (piReason: string): string => {
-    const who = renewBy;
-    renewBy = null;
-    return who ?? piOwnWord(piReason);
-  };
+  // That second half is not a note to self: `makeAskerLedger` holds the stamp, and a refusal hands it
+  // back as its own record is written (`exitlog.ts`), because at d4999b1f this comment described a
+  // clear that no refusal path actually performed (D1, graded at leg 1812).
+  const asker = makeAskerLedger();
   type Tell = (text: string, level?: string) => void;
   /**
    * One record write. Never throws, and a durable path that refuses is reported, not hidden. The tell
@@ -620,8 +619,8 @@ export default function (pi: ExtensionAPI) {
       );
     return res;
   };
-  const logRenew = (action: string, outcome: string, by: string, cause: string, tell?: Tell) =>
-    logExit(
+  const logRenew = (action: string, outcome: string, by: string, cause: string, tell?: Tell) => {
+    const res = logExit(
       {
         kind: "renew",
         pid: process.pid,
@@ -638,6 +637,11 @@ export default function (pi: ExtensionAPI) {
       },
       tell,
     );
+    // THE CLEAR, and it is here rather than at each refusal arm so no arm can miss it: a renew that
+    // ended without a transition gives its asker back the moment its own line is written.
+    asker.settled(outcome, by);
+    return res;
+  };
   /**
    * tabichat#10 — retained control-child publishes this lane handed the broker and has not seen
    * come back. Factory-scoped like `handedOff` above: the publisher writes it, the inbound callback
@@ -870,7 +874,7 @@ export default function (pi: ExtensionAPI) {
     // through it); this early read exists so a REMOTE requester gets a named refusal rather than a
     // silence and a 15 s timeout. laneadmin.ts:renewInFlightRefusal owns the decision, both halves.
     const who = exitRequester(by);
-    renewBy = who;
+    asker.stamp(who);
     const latch = renewInFlightRefusal(RENEW_INFLIGHT.get(nick) ?? null, Date.now());
     if (!latch.ok) {
       ctx.ui.notify(`[tabichat][laneadmin] ${latch.reason}`, "warning");
@@ -2920,7 +2924,7 @@ export default function (pi: ExtensionAPI) {
         reason,
         // pi calls a typed /renew, an auto-renew and a remote admin rotate the same word `new`; the
         // door that opened is what tells them apart, and it is read (and cleared) here.
-        by: takeRequester(reason),
+        by: asker.readAtExit(reason),
         lastTurn,
         ctxPercent: usage?.percent ?? null,
         uptimeMs: startedAt ? Date.now() - startedAt : undefined,
@@ -3018,8 +3022,8 @@ export default function (pi: ExtensionAPI) {
       // WHO ASKED, settled at the one door every renew passes. A remote request or an auto-renew
       // arrives with the stamp its door left; a human at a keyboard leaves nothing, and `typed` is
       // the honest answer rather than a guess from the neighbouring percent.
-      const who = renewBy ?? "typed";
-      renewBy = who;
+      const who = asker.current() ?? "typed";
+      asker.stamp(who);
       // THE LATCH, and it is authoritative HERE rather than only in runAdmin, because this handler is
       // the one door every renew in the process actually passes through — human /renew, remote admin
       // request and auto-renew at the floor all arrive here. Check-then-stamp with NO await between:
@@ -3155,6 +3159,16 @@ export default function (pi: ExtensionAPI) {
           else if (!wake.sent)
             logRenew("renew", "woke-with-no-path", who, wake.error ?? "wake injection failed");
         },
+      }).catch((e: unknown) => {
+        // THE SIXTH EXIT, and the one a per-arm clear is built to miss: an error thrown out of the
+        // session change is not a `return`, so nothing on this path would have given the asker back
+        // and the next line this seat writes would name it (D1). It goes back here, and the error is
+        // re-thrown UNCHANGED — pi sees exactly what it saw before, and the record adds the cause.
+        // When `withSession` had already re-armed, a replacement DID happen, so the exit line of the
+        // session that ended still needs its asker and the stamp is left where it is.
+        if (!rearmed)
+          logRenew("renew", "refused", who, `the renew command threw — ${errOneLine(e)}`);
+        throw e;
       });
       // `cancelled` means no replacement happened, so this ctx is still the live one and safe to use.
       if (r.cancelled) {
