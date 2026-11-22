@@ -483,8 +483,12 @@ const indexSrc = read("index.ts");
 {
   // The channel half of the ruling: this leg adds NO print to the operator's area. Counted on the
   // shipped bytes, and the count is printed in the cell name so a future drift is visible as a number.
+  // 44 -> 46 at tabichat#35 (leg 1796): the settle refusal prints on the two doors it guards —
+  // runAdmin (so a remote requester's pre-check names the refusal) and the renew handler (so the
+  // queued duplicate is refused loudly, at the UI and in diag). Both are "warning"-level, which the
+  // error-level cell below pins at zero, so the census moved with the sanctioned sites, not around them.
   const ui = (indexSrc.match(/\.ui\.notify\(/g) ?? []).length;
-  check(`no new ui.notify site: the shipped file still holds ${ui} of them`, ui, 44);
+  check(`no new ui.notify site: the shipped file still holds ${ui} of them`, ui, 46);
   const errUi = (indexSrc.match(/\.ui\.notify\([^)\n]*"error"/g) ?? []).length;
   check(`...and none of them is an error-level print outside the entry (derived: ${errUi})`, errUi, 0);
 }

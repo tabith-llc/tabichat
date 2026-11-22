@@ -1046,6 +1046,41 @@ export const renewInFlightRefusal = (
   };
 };
 
+/**
+ * THE SETTLE WINDOW (tabichat#35), the second half of the same admission decision.
+ * The in-flight latch above serialises dispatches that OVERLAP. It cannot serialise a dispatch
+ * that arrives JUST AFTER the winner cleared the latch inside `withSession` — and such a late
+ * duplicate is not hypothetical: `runAdmin`'s early read does not stamp, and one `agent_end`
+ * boundary has two doors that call it (the `pendingAdmin` drain and auto-renew at the floor), so
+ * both can pass the early read and queue TWO `/renew` dispatches. The first completes and deletes
+ * the latch (the act that keeps AC4 true); the second then finds the door open and replaces the
+ * session the first one just created — one renew, two live sessions of one role dir in one
+ * process, and only one of them holds the publish client (measured: session files 1 ms apart,
+ * two `session_start` handler runs 23 ms apart, one pi pid).
+ * So a COMPLETED replacement leaves a settle record, and admission refuses while that record is
+ * young. A deliberate renew arriving after the window still renews: AC4 is answered by TIME
+ * instead of by an open door. Both truth-table halves are checked in tools/test_laneadmin.ts.
+ * shortcut: window-based coalescing; upgrade if a transport is ever found that can deliver a
+ * same-request duplicate later than this window.
+ */
+export const RENEW_SETTLE_MS = 5_000;
+
+export const renewSettledRefusal = (
+  settledAt: number | null | undefined,
+  now: number,
+  settleMs = RENEW_SETTLE_MS,
+): { ok: true } | { ok: false; reason: string } => {
+  if (settledAt === null || settledAt === undefined) return { ok: true };
+  const age = now - settledAt;
+  if (age > settleMs) return { ok: true };
+  return {
+    ok: false,
+    reason:
+      `the last renew completed ${Math.max(0, Math.round(age))}ms ago (settle window ${settleMs}ms) — ` +
+      `a duplicate queued behind it on the same boundary would replace the session it just created; not dispatching`,
+  };
+};
+
 export const autoRenewVerdict = (opts: {
   armed: boolean;
   percent: number | null;

@@ -61,6 +61,8 @@ import {
   autoRenewVerdict,
   renewInFlightRefusal,
   RENEW_INFLIGHT_MAX_MS,
+  renewSettledRefusal,
+  RENEW_SETTLE_MS,
   wakeRenewedSeat,
   leadHoldLine,
   controlChannelOf,
@@ -780,6 +782,25 @@ check("and the refusal names the age and the window, not just 'no'", String((ren
 check("a STALE stamp (past the backstop window) says ok — a wedged seat is never stranded forever", renewInFlightRefusal(0, RENEW_INFLIGHT_MAX_MS + 1), { ok: true });
 check("one ms INSIDE the window still refuses (the window is a real bar, not a formality)", renewInFlightRefusal(0, RENEW_INFLIGHT_MAX_MS).ok, false);
 check("two DIFFERENT nicks never share a refusal — the store is keyed per nick", renewInFlightRefusal(null, 2_000), { ok: true });
+
+// --- tabichat#35: the SETTLE half — a COMPLETED replacement must not re-admit the duplicate the
+// SAME boundary queued behind it. The in-flight latch above serialises OVERLAPPING dispatches;
+// the two-door boundary (pendingAdmin drain + auto-renew, both past runAdmin's read-only pre-check)
+// queues a second dispatch that runs a few ms after the first cleared the latch — measured as two
+// session files 1 ms apart and two `session_start` runs 23 ms apart at one pi pid (leg 1796 §2).
+check("no settle record lets a renew through — an untouched seat is not gated", renewSettledRefusal(null, 5_000), { ok: true });
+check("an undefined settle record (a Map.get miss) lets it through too", renewSettledRefusal(undefined, 5_000), { ok: true });
+check("a replacement 1 ms ago REFUSES — this is the queued duplicate that forked the seat", renewSettledRefusal(1_000, 1_001).ok, false);
+check("one ms INSIDE the settle window still refuses (the window is a real bar, not a formality)", renewSettledRefusal(0, RENEW_SETTLE_MS).ok, false);
+check("one ms PAST the settle window says ok — AC4 answered by time, not by an open door", renewSettledRefusal(0, RENEW_SETTLE_MS + 1), { ok: true });
+check("the settle refusal names the age and the window, not just 'no'", String((renewSettledRefusal(1_000, 1_001) as { reason?: string }).reason).includes("completed 1ms ago"), true);
+check("the settle store lives on globalThis like its siblings — process-scoped, keyed per nick", index.includes('Symbol.for("tabichat.renewSettled")') && index.includes("[RENEW_SETTLED_KEY] ??="), true);
+check("the renew handler reads the settle record BEFORE it stamps (pairing stays atomic)", /const settled = renewSettledRefusal\(RENEW_SETTLED\.get\(nick\)[\s\S]{0,500}const stamp = RENEW_INFLIGHT\.get\(nick\)/.test(index), true);
+check("a LIVE replacement records the settle stamp (withSession path)", /rearmed = true;[\s\S]{0,700}RENEW_SETTLED\.set\(nick, Date\.now\(\)\);/.test(index), true);
+check("the !rearmed path records it too — the session WAS replaced there", /\} else if \(!rearmed\) \{[\s\S]{0,900}RENEW_SETTLED\.set\(nick, Date\.now\(\)\);/.test(index), true);
+const cancelledBranch = index.slice(index.indexOf("if (r.cancelled) {"), index.indexOf("} else if (!rearmed)"));
+check("a CANCELLED renew records NO settle stamp — nothing was replaced, a later renew must run at once", cancelledBranch.includes("RENEW_SETTLED.set"), false);
+check("runAdmin refuses a settle-window duplicate and ANSWERS the requester", /renewSettledRefusal\(RENEW_SETTLED\.get\(nick\)[\s\S]{0,400}answer\?\.\("refused"/.test(index), true);
 
 // Wiring halves (source-shape greps) of the same defect.
 check(
