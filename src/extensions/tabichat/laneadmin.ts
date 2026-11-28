@@ -91,9 +91,10 @@ export const ADMIN_KIND = "lane-admin";
  * broker log it reads the same as a connect from a client nobody recognises. Naming the tool and the
  * nick it is speaking as makes the line say who asked.
  *
- * It is deliberately NOT the seat shape `pi-<nick>-<rand>` (`index.ts`): a tool connect and a seat
+ * It is deliberately NOT the seat shape `pi-<nick>` (`index.ts`): a tool connect and a seat
  * connect are two different facts, and a log reader must be able to tell them apart rather than
- * conflate a one-shot request with a live lane.
+ * conflate a one-shot request with a live lane. The seat id is stable per nick on purpose (one
+ * broker session per nick, leg 2014); a random one is what keeps a TOOL out of that collision.
  */
 export const ADMIN_CLIENT_PREFIX = "lane-admin";
 export const adminClientId = (by: string, rand: string): string =>
@@ -641,8 +642,10 @@ export interface ClosableClient {
   stream?: { destroy?: () => unknown } | null;
 }
 
-/** The events index.ts registers on the socket — the ones a zombie client would still be hearing. */
-export const CLIENT_EVENTS = ["connect", "error", "message"] as const;
+/** The events index.ts registers on the socket — the ones a zombie client would still be hearing.
+ *  `disconnect` joined the list at leg 2014: the seat's takeover arm is a fourth listener, and a
+ *  replaced run that keeps it could print a takeover for a socket its successor now owns. */
+export const CLIENT_EVENTS = ["connect", "error", "message", "disconnect"] as const;
 
 /**
  * End and unhook the client a previous run of this process left, if there is one. `store` is the

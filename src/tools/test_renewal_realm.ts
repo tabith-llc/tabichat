@@ -194,9 +194,9 @@ check("A3 and pass 2 sees what pass 1 left on it", h2?.current === (sentinel as 
 const td2 = teardownHandlers(two.handlers);
 check(`A3 the shipped teardown statement was found among pass 2's ${two.handlers.length} registrations (${td2.length} of ${REGISTERED("session_shutdown")} shutdown handlers)`, td2.length >= 1, true);
 await td2[td2.length - 1].fn({ reason: "new" } as never, {} as never);
-check("A3 pass 2's SHUTDOWN path force-closed then unhooked the inherited client, per event", sentinel.calls, ["end:true", "off:connect", "off:error", "off:message"]);
+check("A3 pass 2's SHUTDOWN path force-closed then unhooked the inherited client, per event", sentinel.calls, ["end:true", "off:connect", "off:error", "off:message", "off:disconnect"]);
 check("A3 and one inbound room line now executes ZERO times on it — the acceptance, on real code", sentinel.executions("message"), 0);
-check("A3 all three events unreachable, not only the one the room duplicates on", CLIENT_EVENTS.map((e) => sentinel.executions(e)), [0, 0, 0]);
+check("A3 all four events unreachable, not only the one the room duplicates on", CLIENT_EVENTS.map((e) => sentinel.executions(e)), [0, 0, 0, 0]);
 check("A3 the holder pass 1 wrote is the one pass 2 emptied (same object, one realm)", h1?.current ?? null, null);
 
 // ─── A4 — NEGATIVE PAIR: no sentinel at the second invocation ──────────────────────────────────
@@ -211,7 +211,7 @@ factory(three.pi);
 const td3 = teardownHandlers(three.handlers);
 await td3[td3.length - 1].fn({ reason: "quit" } as never, {} as never);
 check("A4 NEGATIVE: with no sentinel the second pass starts null and the store stays empty", [holder()?.current ?? null, bystander.calls.length], [null, 0]);
-check("A4 NEGATIVE: and a bystander that is NOT on the store keeps all three events — the scope negative", CLIENT_EVENTS.map((e) => bystander.executions(e)), [1, 1, 1]);
+check("A4 NEGATIVE: and a bystander that is NOT on the store keeps all four events — the scope negative", CLIENT_EVENTS.map((e) => bystander.executions(e)), [1, 1, 1, 1]);
 const emptyVerdict = endPriorClient({ current: null }, "session_start, before connect");
 // The control's own negative: the counter must be able to read 1, or the zero above is a dead instrument.
 const stubMqtt = (await import(join(stubDir, "mqtt.ts"))) as unknown as {
@@ -234,7 +234,7 @@ fresh(four.pi);
 check("A5 and the re-evaluated module STILL binds the same holder — the `??=` is realm-scoped, not module-scoped", holder() === h1, true);
 const td4 = teardownHandlers(four.handlers);
 await td4[td4.length - 1].fn({ reason: "new" } as never, {} as never);
-check("A5 the fresh instance unhooks the previous instance's client", sentinel5.calls, ["end:true", "off:connect", "off:error", "off:message"]);
+check("A5 the fresh instance unhooks the previous instance's client", sentinel5.calls, ["end:true", "off:connect", "off:error", "off:message", "off:disconnect"]);
 check("A5 and one inbound line executes 0 times on it afterwards", sentinel5.executions("message"), 0);
 
 // ─── A6 — what this CANNOT see, printed rather than assumed ────────────────────────────────────

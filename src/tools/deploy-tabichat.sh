@@ -119,7 +119,13 @@ case "$EXT" in
     # survives the same wait) needs one broker holding both. It stands its own owner-scoped fixture and
     # tears it down on every path, so it is docker-dependent and stays out of GATES for the reason the
     # block above records.
-    PHYSICAL+=(test_retention.ts)    ;;
+    PHYSICAL+=(test_retention.ts)
+    # leg 2014: the two-window seat gate. It runs the SHIPPED index.ts against the site broker in
+    # separate processes — the rule (one live session per nick, enforced by a stable clientId) is a
+    # fact about a real mosquitto, and the paired cells (the loser stays dead across ≥ 2 reconnect
+    # windows; a plain network drop still reconnects) cannot be produced by any stub. It exits 2 with
+    # a loud NOT RUN where no broker door resolves, so a run that could not happen never reads green.
+    PHYSICAL+=(test_single_session_broker.ts)    ;;
   fs-gate)
     FILES=(fsrules.ts index.ts)
     LOADCHECK=(index.ts)
@@ -191,6 +197,12 @@ GATES+=(test_sink_guard.ts)
 # because the claim it measures (a room line that reaches the socket also reaches the author's own
 # journal) is not observable from a source-shape cell. GATES, not PHYSICAL: no broker, no fixture.
 GATES+=(test_hold_journal.ts)
+# leg 2014: the single-session truth table joins the stage — it LOADS index.ts and drives the shipped
+# connect and disconnect arms against a stub socket (no broker, no fixture, so GATES not PHYSICAL):
+# the stable `pi-<nick>` id, the fatal 0x8E arm, and the three negatives that make the green mean
+# something (ordinary drops keep reconnecting, other reason codes are untouched, a replaced run's
+# late 0x8E cannot end the renewed socket).
+GATES+=(test_single_session.ts)
 # leg 1677: `test_sched.ts` leaves this list because the thing it gates is no longer a core tree tool. It
 # reads the same 92+ cells, renamed, and it is registered in the `tabichat-dispatch)` arm beside the module
 # it gates — which is what R-3028 asked for and what `fs-gate` already does. The reason it stays GATES and

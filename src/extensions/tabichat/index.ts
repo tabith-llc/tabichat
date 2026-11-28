@@ -1412,6 +1412,10 @@ export default function (pi: ExtensionAPI) {
   const MQTT_CLIENT = ((globalThis as Record<PropertyKey, unknown>)[MQTT_CLIENT_KEY] ??=
     { current: null as mqtt.MqttClient | null }) as { current: mqtt.MqttClient | null };
   let client: mqtt.MqttClient | null = MQTT_CLIENT.current;
+  // leg 2014 — the takeover fact is bound PER CLIENT, declared at the one construction site below,
+  // not here: this factory's `client` is re-assigned by a later `session_start` (a renew re-arms the
+  // socket), and a factory-scoped flag left true by a prior takeover would deafen the NEW client's
+  // own disconnect arm forever.
   // #585: the socket belongs to the PROCESS, the context belongs to the SESSION. `/renew` and
   // `/reload` replace the session inside this same process, so a callback that kept the ctx it
   // was registered with reads a dead session, the throw has no catch, and pi exits on
@@ -2119,7 +2123,16 @@ export default function (pi: ExtensionAPI) {
       // listener and deliver to each other, and the topic rules, the will and the retained replay
       // behave as they did.
       protocolVersion: 5,
-      clientId: `pi-${nick}-${Math.random().toString(16).slice(2, 8)}`,
+      // leg 2014 — ONE live session per nick, enforced by the broker instead of by etiquette. A
+      // STABLE clientId is the whole mechanism: MQTT 5 makes a second CONNECT on `pi-${nick}` take
+      // the session over, and the broker closes the loser with DISCONNECT 0x8E. Measured on the
+      // real door at 96d91077 (`flash2-2014` report §1): the loser is closed CLEANLY, the winner
+      // gets an ordinary CONNACK (no sessionPresent hint), and mosquitto publishes the loser's Will
+      // just before it sends that CONNACK — so the taking-over seat cannot see a live record of
+      // its predecessor at all. A random suffix here would re-open the duplicate-courier class the
+      // owner closed this rule on. TOOLS keep random ids (`laneadmin.ts:adminClientId`,
+      // `lane_admin.mjs:139`) — the rule is seats only.
+      clientId: `pi-${nick}`,
       // our own retained presence record, so a lane that dies marks ITSELF
       // offline instead of leaving the room guessing (P5)
       will: {
@@ -2132,6 +2145,59 @@ export default function (pi: ExtensionAPI) {
     // iid 20 — publish the handle the moment it exists, so the next run of this process can find it.
     // One construction site, one store write, no second client anywhere.
     MQTT_CLIENT.current = client;
+    // leg 2014 — one takeover per client: the flag and the captured handle are scoped to THIS
+    // construction. The capture is load-bearing: `client` is a factory-scoped `let`, so a renew
+    // re-runs this handler and re-points it — an old socket's late 0x8E read through the LIVE
+    // variable would end the NEW client, which is the duplicate-window bug wearing the opposite coat.
+    let takenOver = false;
+    const self = client;
+    // leg 2014 item 3 — the winner's line, printed once per construction. The measured reason it is
+    // unconditional: the CONNACK gives the NEW session no "you displaced someone" flag at this door
+    // (sessionPresent=false on both sides, report §2), so the winner cannot know whether the nick had
+    // a live window — only the loser can (0x8E), and its line is item 2. What the winner CAN say is
+    // the rule fact, and it is always true: after this connect, this socket is the nick's only session.
+    let announcedSingle = false;
+    // leg 2014 — the loser of a nick collision must stay dead. The stable `pi-${nick}` id makes the
+    // broker do the enforcing: a second CONNECT on the same id takes the session over and closes
+    // THIS socket with a server DISCONNECT 0x8E "Session taken over" — measured on the real door at
+    // 96d91077 (report §1). `mqtt.js` emits `disconnect` ONLY for a server-sent DISCONNECT
+    // (handlers/index.js:82), and this seat always speaks v5 (`protocolVersion: 5` above, and
+    // `test_retention.ts` pins that a broker refusing v5 never falls back), so a 3.1.1 close-after-
+    // accept cannot reach this arm at all. `mqtt.js` reconnects one second after ANY close by
+    // default, and a reconnecting loser would take the id straight back off the winner — two windows
+    // ping-ponging the room forever is worse than the disease this rule closes. So this reason code
+    // is FATAL, not a blip: `reconnectPeriod` goes to 0 before `_setupReconnect` reads it
+    // (client.js:951), the beat and the ack sweep stop (the two publishers that run on their own),
+    // the handle goes to the dead-socket shape every publish site already answers, and exactly one
+    // line says what happened. An ordinary network drop arrives with NO server DISCONNECT packet, so
+    // this arm never runs and reconnect proceeds unchanged — that is the paired negative in
+    // `tools/test_single_session.ts`, because losing reconnect on a blip would be the real defect.
+    client.on("disconnect", (packet?: { reasonCode?: number }) => {
+      if (!packet || packet.reasonCode !== 0x8e || takenOver) return;
+      if (MQTT_CLIENT.current !== self) return; // a replaced run's zombie is not this seat's death
+      takenOver = true;
+      if (hb) {
+        clearInterval(hb);
+        hb = null;
+      }
+      if (ackSweep) {
+        clearInterval(ackSweep);
+        ackSweep = null;
+      }
+      // belt before the call below: mqtt.js reads this when the close lands (client.js:955), and
+      // a forced `end(true)` at period 0 also DROPS the queued publishes (client.js:986) rather
+      // than leaving them to resurface if a seat is ever re-armed.
+      self!.options.reconnectPeriod = 0;
+      endPriorClient(MQTT_CLIENT, "session taken over");
+      if (client === self) client = null;
+      notifySafely(
+        liveCtx(),
+        `[tabichat] TAKEOVER — another window connected as ${nick}. The broker ended this seat's session ` +
+          `("Session taken over") and it will NOT reconnect or publish again; this window is the replaced ` +
+          `instance. Close it, or start the window you meant to use — the room now speaks for the other one.`,
+        "error",
+      );
+    });
     client.on("connect", () => {
       // EVERY connect, not once at boot: a reconnect is a different moment and a warning printed
       // only at load is a warning nobody is looking at when the session is actually insecure.
@@ -2170,6 +2236,17 @@ export default function (pi: ExtensionAPI) {
         ackSweep = setInterval(sweepAckWatch, Math.max(250, Math.floor(win / 3)));
       }
       liveCtx().ui.notify(`[tabichat] connected as ${nick} (room ${room})`, "info");
+      // leg 2014 — once per construction, not once per reconnect: the statement is about this
+      // session taking the nick's single broker seat, which is a boot fact, not a socket fact.
+      if (!announcedSingle) {
+        announcedSingle = true;
+        notifySafely(
+          liveCtx(),
+          `[tabichat] single-session id pi-${nick}: this window is now the only live session of ${nick} ` +
+            `at the broker — any other window of this nick was ended by this connect and will say so on its own seat.`,
+          "info",
+        );
+      }
       // tabichat#4 — drain anything an earlier session of THIS process parked for us.
       // tabichat#19: the same drain now also runs on the renew re-arm, because a replaced session
       // does NOT reconnect the socket — `connect` may never fire again in this process, and a park
