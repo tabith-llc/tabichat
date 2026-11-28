@@ -150,7 +150,16 @@ const mount = async (who: string) => {
   for (let i = 0; i < 200 && clientCount() === before; i++) await new Promise((r) => setTimeout(r, 10));
   const client = lastClient();
   if (clientCount() <= before) throw new Error(`mount ${who}: session_start never reached mqtt.connect`);
-  return { client, notices };
+  return {
+    client,
+    notices,
+    // the shipped teardown clears the heartbeat and ack-sweep intervals a connect armed; a cell
+    // that emits `connect` without running it leaves a live setInterval and the process never
+    // drains — measured: this gate hung the deploy loop until every mount was shut down below.
+    shutdown: async () => {
+      for (const h of handlers.filter((x) => x.ev === "session_shutdown")) await h.fn({ reason: "quit" }, ctx);
+    },
+  };
 };
 
 // ─── A — the connect identity ────────────────────────────────────────────────────────────────────
@@ -235,6 +244,11 @@ check("C1 a tool connect can never mint the seat shape",
 const toolSrc = readFileSync(join(import.meta.dirname, "lane_admin.mjs"), "utf8");
 check("C2 lane_admin.mjs still connects on a RANDOM tool id (the rule is seats only)",
   /clientId:\s*adminClientId\([^)]*Math\.random/.test(toolSrc), true);
+
+// Drain the process: every mount that emitted `connect` armed real interval timers through the
+// shipped handler. Shut each one down on the shipped path so the loop empties and the gate EXITS —
+// a gate that prints its verdict and then hangs is a deploy loop that never returns (measured).
+for (const m of [s1, s2, s3, loser, blip, other, flap, renewed, r2]) await m.shutdown();
 
 console.log(`\nsingle-session gate: ${okCount} ok, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;
