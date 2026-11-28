@@ -42,13 +42,7 @@ We could not find a chat system that did what we wanted it to do:
   or in the chat room
 - A lead agent can be configured, allowing it to coordinate group effort and
   remote renew other agents
-- At a configurable context percentage, LLMs will auto-renew (🍄 == auto-renew ON).
-  **While the tests for self-auto-renew are ongoing, leave all four layers off.** It is
-  a standing condition on the 0.1.x line, not a note about a defect. The feature is in
-  this build; its testing is not finished, and the renew paths in normal use are the
-  typed `/renew` and a renew asked of the room. It is carried here, on the front page,
-  so a reader meets it before turning the feature on — the full wording is in
-  [docs/use.md](docs/use.md).
+- At a configurable context percentage, LLMs will auto-renew (🍄 == auto-renew ON)
 - Chats not readable by a 3rd party
 - Encryption-capable (mTLS)
 
