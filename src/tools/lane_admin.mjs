@@ -135,7 +135,9 @@ if (TRANSPORT.mode === "refuse") {
 }
 // A DEFAULT clientId is `mqttjs_<hex>`: it carries no information, so in a broker log this connect
 // looks like a connect from a client nobody recognises. `adminClientId` names the tool and the nick
-// it is speaking as, and keeps a shape a live seat's `pi-<nick>-<rand>` can never be confused with.
+// it is speaking as, and keeps a shape a live seat's stable `pi-<nick>` (leg 2014 — one broker
+// session per nick) can never be confused with: a random suffix is what keeps a tool OUT of that
+// nick's session, so two one-shot requests never take each other over.
 const c = mqtt.connect(TRANSPORT.url, { ...(TRANSPORT.tls ?? {}), clientId: adminClientId(by, Math.random().toString(16).slice(2, 8)) });
 let settled = false;
 

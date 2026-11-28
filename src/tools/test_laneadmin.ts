@@ -999,14 +999,14 @@ check("#20 no prior client -> nothing called, nothing claimed", [noPrior.ended, 
 const oneClient = fakeClient();
 const oneStore = { current: oneClient };
 const onePrior = endPriorClient(oneStore, "test");
-check("#20 prior client -> force-closed FIRST, then unhooked, in that order (end() runs mqtt's own close bookkeeping)", oneClient.calls, ["end:true", "off:connect", "off:error", "off:message"]);
+check("#20 prior client -> force-closed FIRST, then unhooked, in that order (end() runs mqtt's own close bookkeeping)", oneClient.calls, ["end:true", "off:connect", "off:error", "off:message", "off:disconnect"]);
 check("#20 prior client -> the store is emptied, so the next run cannot inherit a second socket", oneStore.current, null);
-check("#20 and the caller is told how many handlers came off", onePrior.unhooked, 3);
-check("#20 the events unhooked are exactly the events index.ts registers", CLIENT_EVENTS.join(","), "connect,error,message");
+check("#20 and the caller is told how many handlers came off", onePrior.unhooked, 4);
+check("#20 the events unhooked are exactly the events index.ts registers", CLIENT_EVENTS.join(","), "connect,error,message,disconnect");
 const badClient = fakeClient(true);
 const badStore = { current: badClient };
 const badVerdict = endPriorClient(badStore, "test");
-check("#20 NEGATIVE: a client that throws on end() is STILL unhooked — unhooking is the half that stops the duplication", badClient.calls, ["end:true", "off:connect", "off:error", "off:message"]);
+check("#20 NEGATIVE: a client that throws on end() is STILL unhooked — unhooking is the half that stops the duplication", badClient.calls, ["end:true", "off:connect", "off:error", "off:message", "off:disconnect"]);
 check("#20 NEGATIVE: and the failed close is RETURNED, not swallowed — ended false, reason named", [badVerdict.ended, badVerdict.note.includes("NOT closed"), badVerdict.note.includes("socket gone")], [false, true, true]);
 check("#20 NEGATIVE: an unhook that throws on one event does not stop the other two", (() => {
   const c = fakeClient();
@@ -1016,7 +1016,7 @@ check("#20 NEGATIVE: an unhook that throws on one event does not stop the other 
   };
   const r = endPriorClient({ current: c }, "test");
   return [c.calls.filter((x) => x.startsWith("off:")).length, r.unhooked];
-})(), [3, 2]);
+})(), [4, 3]);
 check("#20 the handle key is a named process symbol, the house pattern for a cross-session store", typeof MQTT_CLIENT_KEY, "symbol");
 
 // STALLED CLOSE (a prior leg's renewal, measured): a graceful close at shutdown leaves `disconnecting` set, and
@@ -1041,7 +1041,7 @@ check("#20 stalled close: the store is emptied AND the destroy was reported to t
   [null, true, true]);
 check("#20 stalled close: the order is end -> unhook -> destroy, so mqtt's own bookkeeping is not outrun",
   (() => { const c = stalledClient(); endPriorClient({ current: c }, "test"); return c.calls; })(),
-  ["end:true", "off:connect", "off:error", "off:message", "destroy"]);
+  ["end:true", "off:connect", "off:error", "off:message", "off:disconnect", "destroy"]);
 check("#20 stalled close: the caller is told it was the destroy that closed it, not the end",
   stalledVerdict.note.includes("stalled prior client destroyed"), true);
 check("#20 NEGATIVE: a client that never started a close is left alone — end(true) already destroyed it",
@@ -1058,7 +1058,7 @@ check("#20 NEGATIVE: and a destroy that throws is RETURNED, not swallowed — en
     const r = endPriorClient({ current: c }, "test");
     return [r.ended, r.unhooked, r.note.includes("NOT destroyed"), r.note.includes("stream gone")];
   })(),
-  [false, 3, true, true]);
+  [false, 4, true, true]);
 check("#20 NEGATIVE: a stalled client with no stream member is still unhooked and still dropped (optional chain, no throw)",
   (() => {
     const c = stalledClient();
@@ -1067,7 +1067,7 @@ check("#20 NEGATIVE: a stalled client with no stream member is still unhooked an
     const r = endPriorClient(store, "test");
     return [store.current, r.unhooked, (r as { destroyed: boolean }).destroyed];
   })(),
-  [null, 3, true]);
+  [null, 4, true]);
 check("#20 the healthy face is byte-unchanged: no prior, no destroy, same words",
   (() => { const no = endPriorClient({ current: null }, "t"); const ok = endPriorClient({ current: fakeClient() }, "t"); return [no.destroyed, ok.destroyed, no.note.includes("no prior client")]; })(),
   [false, false, true]);
@@ -1152,7 +1152,7 @@ const shutdownStatement = <T extends ClosableClient>(store: { current: T | null 
   const bad = fakeClient(true);
   const store: { current: typeof bad | null } = { current: bad };
   shutdownStatement(store, bad);
-  check("#20 A: a client that throws on end() is still unhooked by its own shutdown and still dropped from the store", [store.current, bad.calls], [null, ["end:true", "off:connect", "off:error", "off:message"]]);
+  check("#20 A: a client that throws on end() is still unhooked by its own shutdown and still dropped from the store", [store.current, bad.calls], [null, ["end:true", "off:connect", "off:error", "off:message", "off:disconnect"]]);
 }
 {
   // The paired negative for the change itself: the statement this leg replaces, run through the same
@@ -1248,8 +1248,8 @@ check("#20 wiring: a shutdown hands the store to the SAME helper the start path 
   /if \(MQTT_CLIENT\.current === client\) endPriorClient\(MQTT_CLIENT, "session_shutdown"\);/.test(indexCode), true);
 check("#20 wiring NEGATIVE: the bare store-clear it replaced is GONE — clearing without unhooking is what left a retained socket hearing the room",
   /if \(MQTT_CLIENT\.current === client\) MQTT_CLIENT\.current = null;/.test(indexCode), false);
-check("#20 wiring: BOTH paths reach the helper — the incoming run's and the outgoing run's",
-  (indexCode.match(/endPriorClient\(MQTT_CLIENT, /g) ?? []).length, 2);
+check("#20 wiring: all THREE paths reach the helper — the incoming run's, the takeover arm's, the outgoing run's (leg 2014)",
+  (indexCode.match(/endPriorClient\(MQTT_CLIENT, /g) ?? []).length, 3);
 check("#20 wiring: the shutdown path keeps its GRACEFUL close — presence publish and an awaited end(), because force at shutdown drops queued publishes",
   indexCode.includes("await done(client.end());") && /await done\(\s*client\.publish\(/.test(indexCode), true);
 check("#20 wiring: and the helper is reached AFTER that graceful end(), so its end(true) is mqtt's idempotent branch and not a dropped queue",
