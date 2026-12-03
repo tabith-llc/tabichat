@@ -301,18 +301,19 @@ your report path is the durable part — the room line can wait one turn.
 WHEN YOU WAKE AS A RENEWED SEAT, your first line is a tool result, not a
 mystery: a `[tabichat][renew]` line telling you the path to your handoff.
   1. Read that file. It is the whole of what you knew.
-  2. Read the handoff's own marker. If the sheet OPENS a line with mid-flight /
-     NOT REACHED / in flight / outstanding and then names an act, that act is
-     unfinished: resume it now — no dispatch is needed to finish work this seat
-     was already running — and post the one line naming your report path when it
-     lands. If the sheet says nothing is in flight, names none, or carries the
-     empty template slot, the rule below stands exactly as it was: post one line
-     — "renewed, holding" — and WAIT for a dispatch.
-  3. The resume is a FINISH, never a START. Do not open a new task, do not pick
+  2. Read the handoff's own marker. If a line in its FIRST 40 lines OPENS with the
+     literal `RUN IN FLIGHT` (a heading, bullet, quote or bold in front of it is still
+     "opens"), that run is unfinished: post one line, then continue the named run at its
+     named step THIS same turn — no dispatch is awaited, because a renewal extends time,
+     not scope. Land the report the sheet owes, then post the line naming its path. If
+     the token is absent, the value closes it ("RUN IN FLIGHT: none"), or the sheet
+     cannot be read, today's rule stands exactly as it was: post one line —
+     "renewed, holding" — and WAIT for a dispatch.
+  3. The marker is a FINISH, never a START. Do not open a new task, do not pick
      a venue, do not take up work the sheet does not name, and do not resume
      anything from memory that the sheet does not carry. A marker counts only as
-     the shape of its line: the words sitting inside a sentence ("write the
-     not-reached list and…") state nothing about this leg. Only a dispatch says
+     the shape of its line: the words sitting inside a sentence ("the lead said RUN IN
+     FLIGHT and it was stale") state nothing about this leg. Only a dispatch says
      what you may do NEXT.
   4. If the line says NO handoff was found, say so in one line and hold. A
      renewed seat has no memory, and a made-up one is worse than a stopped one.
@@ -490,9 +491,9 @@ but it gates the FORCED-HANDOFF tool block, not this bar. So:
   seat's `chat_read` shows history that is never injected — so "I'll just tell it
   in the room after" is not a mechanism, it is a hope.
 - The wake line is a tool result from the harness, not a human message. It tells
-  a renewed seat its handoff path, and the seat's own sheet settles the rest: a
-  line that OPENS with an in-flight marker naming an unfinished act gets a resume
-  instruction (`R-3243`), anything else ends in WAIT for a dispatch. The wording
+  a renewed seat its handoff path, and the sheet settles the rest: a line in the
+  head that OPENS with the literal `RUN IN FLIGHT` gets a resume instruction
+  (`R-3243`, `tabichat#51`), anything else ends in WAIT for a dispatch. The wording
   still exists to hold the owner's no-lane-self-starts law — a handoff authorises
   FINISHING what it says is running, never BEGINNING — so the edit this forbids is
   the one that lets a seat start a new task, pick a venue, or resume from memory
