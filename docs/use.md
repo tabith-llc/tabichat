@@ -202,15 +202,20 @@ The wake line differs by role for the same reason: a renewed **lead** is told
 its first act is the
 restore line (lanes may be holding verdicts), then to read its handoff and
 re-ship anything acked but
-unreported; a renewed **worker** is told to read its handoff, post one line, and
-hold — and it
+unreported; a renewed **worker** is told to read its handoff and do what that sheet
+says: finish the act it marks as still running and land its report, or — when the
+sheet names nothing outstanding — post one line and
+hold. It
 publishes nothing room-wide, because one lane's restart is not a fleet event.
 
 **A renewed seat is a blank seat, and the handoff file is the whole recovery
-of it.** A seat that wakes from a renew knows nothing but its RESUME file, so
-the correct first line is "renewed, holding" — and then waiting for a
-dispatch. Self-assigning the next task is not what the handoff authorises; it
-says where the lane was, not what it may do.
+of it.** A seat that wakes from a renew knows nothing but its RESUME file, so the
+correct first act is the one that file names: if its head opens a mid-flight line
+that says work is still running, finish that work and post the line naming your
+report path; if it says nothing is in flight, the correct first line is
+"renewed, holding" — and then waiting for a
+dispatch. Either way, self-assigning a NEW task is not what the handoff authorises;
+it says what was running, not what to start.
 
 **Please read this one as the operator's own words, not as a feature note.**
 **While the tests for self-auto-renew are ongoing, leave all four layers off**
