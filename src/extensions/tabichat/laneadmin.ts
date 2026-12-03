@@ -821,17 +821,12 @@ export const WAKE_DELIVER_AS = "followUp";
  *
  * "" is a real answer: no path, or a sheet this seat cannot read. It never invents a leg.
  */
-export const wakeLegNote = (
+export const wakeLegNoteOf = (
   path: string | null,
+  head: string,
   env: Record<string, string | undefined> = process.env,
 ): string => {
-  if (!path) return "";
-  let head = "";
-  try {
-    head = readFileSync(path, "utf8").slice(0, HANDOFF_HEAD_BYTES);
-  } catch {
-    return "";
-  }
+  if (!path || head === "") return "";
   const leg = legInName(path.slice(path.lastIndexOf("/") + 1)) ?? legInHead(head);
   const declared = currentLeg(env);
   if (leg === null)
@@ -842,6 +837,15 @@ export const wakeLegNote = (
       `task. Do NOT obey it: post one line saying your handoff is for leg ${leg}, and hold.`;
   return ` It names leg ${leg}${declared ? "" : `, which is READ, not checked — set ${LEG_ENV}=<n> in this seat's launcher and the bar compares it before a renew.`}`;
 };
+
+/**
+ * The path-taking form, kept because it is the shipped one and four cells call it: it is `wakeSheetHead`
+ * plus the pure half, in that order, so nothing about its answers moves.
+ */
+export const wakeLegNote = (
+  path: string | null,
+  env: Record<string, string | undefined> = process.env,
+): string => wakeLegNoteOf(path, wakeSheetHead(path), env);
 
 /**
  * The clause every no-handoff arm ends with. It is ONE const because it is ONE instruction: iid 32
@@ -909,17 +913,92 @@ const wokePhrase = (refusal: WakeRefusal | null): string =>
     ? `with a handoff that was REFUSED (${refusal.name})`
     : `with NO handoff`;
 
+/**
+ * THE ONE READ of the sheet the wake line points at. `wakeLegNote` and the in-flight marker below are
+ * two facts about the SAME bytes, so the act reads once and hands both halves the head — a second
+ * `readFileSync` on every wake is a cost the pointer does not need, and two reads of a file a lane may
+ * still be writing can disagree.
+ *
+ * `HANDOFF_HEAD_BYTES` (8192) is the bound, unchanged on purpose: a marker written below it is NOT
+ * read, and the honest consequence is stated in the leg report rather than fixed by raising the cap.
+ * Unreadable, absent, or a directory wearing the name all answer `""`, and `""` means "no marker".
+ */
+export const wakeSheetHead = (path: string | null): string => {
+  if (!path) return "";
+  try {
+    return readFileSync(path, "utf8").slice(0, HANDOFF_HEAD_BYTES);
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * THE HANDOFF'S OWN IN-FLIGHT MARKER (`R-3243`).
+ *
+ * Why this exists. The wake line used to end the conversation: a seat holding a sheet that said
+ * "mid-flight right now: the stage run, then the report" was still told to hold and wait, so a leg
+ * whose measurement was DONE and whose report was UNWRITTEN looked unstarted, and the lead re-shipped
+ * work that was already paid for (`ultra` leg 2257: cells read at 19:03:51Z, `renewed, holding` posted
+ * 19:06:20, no report; the same shape took `flash1` on 2026-11-17). The sheet already carries the
+ * answer, in the head the pointer already reads.
+ *
+ * THE PREDICATE IS THE SHAPE OF THE LINE, NOT THE PRESENCE OF A WORD. A marker is a line that OPENS
+ * with one — after markdown decoration (a heading, a bullet, a blockquote, bold stars) or an
+ * enumeration — because that is how a lane states state: `**Mid-flight right now: the report**`,
+ * `## NOT REACHED YET`, `- IN FLIGHT: the audit`. A sentence that merely mentions the words —
+ * `write the not-reached list AND the resume file`, which is root §12's own instruction and appears
+ * inside real sheets — states nothing about this leg and never fires. That is the self-reference class:
+ * a guard that matches its own documentation is a guard that prose can switch off.
+ *
+ * Which words: the pinned token is the template's own `mid-flight` slot (`what is mid-flight right
+ * now`), plus `not reached` / `in flight` / `outstanding` — the heading forms this fleet's sheets
+ * actually write, taken from the `mid-flight` block of ctxwarn.ts `RESUME_SECTIONS` (aliases
+ * `not reached`, `in flight`) plus the list-heading synonym in use on the fleet's report sheets. The
+ * alias `nothing in flight` is deliberately NOT a marker: it states the closure. shortcut: the phrase
+ * list is written here rather than generated from `RESUME_SECTIONS`, because one alias must read as a
+ * closure and the rest as a marker; upgrade by splitting that export's aliases into the two sets.
+ *
+ * A value decides which way it points. `mid-flight: nothing outstanding` and `NOT REACHED — none` are
+ * closures and the sheet keeps today's behavior; an empty value (a bare heading, which is how a list of
+ * unfinished acts is written) is in flight, because the acts live on the lines under it. An unfilled
+ * template slot — a value that is still the parenthetical — is not a claim either.
+ * **No marker is a hold, never a guess.**
+ */
+const INFLIGHT_LINE =
+  /^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|>[ \t]+)?[*_`]{0,2}(?:what is[ \t]+)?(mid[ \t-]*flight(?:[ \t]+right[ \t]+now)?|not[ \t-]+reached|in[ \t-]+flight|outstanding)(?:[ \t]*\*{1,2})?[ \t]*[:\-–—]?[ \t]*(.*)$/i;
+/** A value that closes the block instead of naming an act. */
+const INFLIGHT_CLOSED =
+  /^(?:nothing|none|nothings|n\/a|na|all[ \t]+done|done|complete|closed|clear|idle|finished|zero)\b/i;
+
+/** Does this head text mark an act as unfinished? Pure: it takes bytes, never the disk. */
+export const wakeInFlightMarker = (head: string): boolean => {
+  for (const raw of (head ?? "").split("\n")) {
+    const m = INFLIGHT_LINE.exec(raw);
+    if (m === null) continue;
+    const value = (m[2] ?? "").trim();
+    if (value === "") return true; // a bare heading: the unfinished acts are the list under it
+    if (INFLIGHT_CLOSED.test(value)) continue; // "nothing in flight" is a closure, not a marker
+    if (value.startsWith("(")) continue; // the template's own unfilled placeholder
+    return true;
+  }
+  return false;
+};
+
 export const wakeDirective = (
   path: string | null,
   leadNick = "",
   legNote = "",
   refusal: WakeRefusal | null = null,
+  inFlight = false,
 ): string => {
   // Two roles, one line, because the FIRST act of a renewed seat differs by what is waiting on it.
-  // A worker reads its notes and holds. A LEAD announces itself again FIRST — lanes may be holding
-  // finished verdicts addressed to a nick that was gone a moment ago, and a verdict filed by nobody
-  // is a closed leg with a report on disk — a failure this office has produced on the record. Both forms end in the same
-  // clause, and that clause is the point: WAKE IS NOT RESUME.
+  // A worker with no sheet, or a sheet it cannot read, posts one line and holds; a worker whose sheet
+  // marks an act unfinished RESUMES that act (`R-3243`) — the sheet is the authority for what was
+  // running, and a handoff still never authorises beginning something. A LEAD announces itself again
+  // FIRST — lanes may be holding finished verdicts addressed to a nick that was gone a moment ago, and
+  // a verdict filed by nobody is a closed leg with a report on disk — a failure this office has
+  // produced on the record. The lead arm and both no-sheet arms end in the same clause, and that clause
+  // is still the point: WAKE IS NOT RESUME, and resuming is the sheet's call to make, not the seat's.
   if (leadNick.trim() !== "") {
     const restore =
       `[tabichat][renew] this LEAD seat (${leadNick}) was renewed. FIRST ACT: publish the restore line to ` +
@@ -940,6 +1019,13 @@ export const wakeDirective = (
       `${refusal.name} — ${refusal.reason} ${searchedNote(refusal)} ` +
       `So there is no handoff for you to read. Post one line saying you woke with a REFUSED handoff and name ` +
       `the file, then HOLD. ${WAKE_HOLD_TAIL}`;
+  if (path !== null && inFlight)
+    return `[tabichat][renew] this seat was renewed. Your handoff is ${path}, and that sheet marks an act ` +
+      `IN FLIGHT — it is unfinished until the sheet says otherwise. Read it and RESUME the act it names: no ` +
+      `dispatch is needed for work this seat was already running, and the report it still owes is the thing ` +
+      `to land. Post one line naming the report path when that act is done. ` +
+      `This is a finish, never a start: do not open a new task, do not pick a venue, do not take up work the ` +
+      `sheet does not name, and do not resume anything from memory that the sheet does not carry.` + legNote;
   return path === null
     ? `[tabichat][renew] this seat was renewed and NO RESUME file was found for it, so there is no ` +
       `handoff to read. Post one line saying you woke with no handoff, then HOLD. ${WAKE_HOLD_TAIL}` +
@@ -1264,7 +1350,11 @@ export const wakeRenewedSeat = async (
         path = null;
       }
     }
-    await next.sendUserMessage(wakeDirective(path, deps.leadNick ?? "", wakeLegNote(path), refusal), { deliverAs: WAKE_DELIVER_AS });
+    // ONE read of the pointed-at sheet (`wakeSheetHead`), and both facts about it come from those same
+    // bytes: which leg it names (`wakeLegNoteOf`) and whether it marks an act unfinished
+    // (`wakeInFlightMarker`). No second readFileSync, no env var, no preference — R-3243's shape.
+    const head = wakeSheetHead(path);
+    await next.sendUserMessage(wakeDirective(path, deps.leadNick ?? "", wakeLegNoteOf(path, head), refusal, wakeInFlightMarker(head)), { deliverAs: WAKE_DELIVER_AS });
     next.ui?.notify?.(
       path === null
         ? refusal !== null && refusal.name !== null

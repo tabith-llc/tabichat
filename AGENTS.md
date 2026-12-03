@@ -301,10 +301,19 @@ your report path is the durable part — the room line can wait one turn.
 WHEN YOU WAKE AS A RENEWED SEAT, your first line is a tool result, not a
 mystery: a `[tabichat][renew]` line telling you the path to your handoff.
   1. Read that file. It is the whole of what you knew.
-  2. Post one line — "renewed, holding" — and WAIT for a dispatch.
-  3. Do NOT resume your old leg from the handoff, do not re-derive a venue, do
-     not treat "I was doing X" as permission to do X. A handoff says where you
-     were; only a dispatch says what you may do next.
+  2. Read the handoff's own marker. If the sheet OPENS a line with mid-flight /
+     NOT REACHED / in flight / outstanding and then names an act, that act is
+     unfinished: resume it now — no dispatch is needed to finish work this seat
+     was already running — and post the one line naming your report path when it
+     lands. If the sheet says nothing is in flight, names none, or carries the
+     empty template slot, the rule below stands exactly as it was: post one line
+     — "renewed, holding" — and WAIT for a dispatch.
+  3. The resume is a FINISH, never a START. Do not open a new task, do not pick
+     a venue, do not take up work the sheet does not name, and do not resume
+     anything from memory that the sheet does not carry. A marker counts only as
+     the shape of its line: the words sitting inside a sentence ("write the
+     not-reached list and…") state nothing about this leg. Only a dispatch says
+     what you may do NEXT.
   4. If the line says NO handoff was found, say so in one line and hold. A
      renewed seat has no memory, and a made-up one is worse than a stopped one.
 
@@ -481,9 +490,13 @@ but it gates the FORCED-HANDOFF tool block, not this bar. So:
   seat's `chat_read` shows history that is never injected — so "I'll just tell it
   in the room after" is not a mechanism, it is a hope.
 - The wake line is a tool result from the harness, not a human message. It tells
-  a renewed seat its handoff path and ends in WAIT for a dispatch. Never
-  "improve" that text into an instruction to resume work: the owner's
-  no-lane-self-starts law is what the wording exists to hold.
+  a renewed seat its handoff path, and the seat's own sheet settles the rest: a
+  line that OPENS with an in-flight marker naming an unfinished act gets a resume
+  instruction (`R-3243`), anything else ends in WAIT for a dispatch. The wording
+  still exists to hold the owner's no-lane-self-starts law — a handoff authorises
+  FINISHING what it says is running, never BEGINNING — so the edit this forbids is
+  the one that lets a seat start a new task, pick a venue, or resume from memory
+  what no sheet names.
 - pi renders stderr as plain text in the lane's window. That is why errors on
   the socket path print one line (`name: message (topic …)`) and not a stack:
   node's internal frames appeared in a real lane's harness as
