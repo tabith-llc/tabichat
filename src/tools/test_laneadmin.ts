@@ -45,10 +45,11 @@ import {
   wakeDirective,
   wakePathFor,
   wakePickPath,
-  // R-3243 — the sheet's own in-flight marker, and the one read both facts come from
+  // R-3243 / tabichat#51 — the sheet's own `RUN IN FLIGHT` marker, and the one read both facts use
   wakeInFlightMarker,
   wakeSheetHead,
   wakeLegNoteOf,
+  RUN_IN_FLIGHT_LINES,
   HANDOFF_HEAD_BYTES,
   // iid 32 — the pointer now carries the reason it computed, and the tail every arm shares
   wakePickState,
@@ -486,58 +487,73 @@ check("the un-armed case speaks on stderr, never through a dead ctx", index.incl
 // --- SECTION D: the wake half (a renewed seat is an ERASED seat and must be told where its handoff is) --
 check("wake with a handoff names the path", wakeDirective("/home/u/resume/RESUME-lane5-09349c.md").includes("/home/u/resume/RESUME-lane5-09349c.md"), true);
 check("wake with a handoff tells the seat to read it", wakeDirective("/p").includes("Read it"), true);
-// --- the marker's SHAPE (R-3243): the line decides, the words do not ------------------------------
-check("POSITIVE: the template's own filled slot is a marker",
-  wakeInFlightMarker("  mid-flight right now: the stage run, then the report\n"), true);
-check("POSITIVE: so is the bold heading form the fleet's sheets write",
-  wakeInFlightMarker("**Mid-flight right now: the report, then the push**\n"), true);
-check("POSITIVE: and a bare heading, because the acts are the list under it",
-  wakeInFlightMarker("## NOT REACHED YET\n1. the gate, then the report\n"), true);
-check("POSITIVE: a bullet naming the act counts",
-  wakeInFlightMarker("- IN FLIGHT: the audit leg, mid-mutation\n"), true);
-check("NEGATIVE C: the same words inside a sentence state NOTHING (root §12's own text)",
-  wakeInFlightMarker("Write the not-reached list AND the resume file before you post anything.\n"), false);
-check("NEGATIVE C: a mention of being in flight is not a marker line",
-  wakeInFlightMarker("- the lead said my fire was in flight, which was the transport, not me\n"), false);
-check("NEGATIVE: the alias that closes the block is a hold, not a marker",
-  wakeInFlightMarker("  mid-flight: nothing in flight, the leg is closed\n"), false);
-check("NEGATIVE: NOT REACHED followed by a closure is a closure",
-  wakeInFlightMarker("## NOT REACHED — none\n"), false);
-check("NEGATIVE: the unfilled template slot is not a claim about this leg",
-  wakeInFlightMarker("  what is mid-flight right now (the exact next command you would have run)\n"), false);
+// --- the marker's SHAPE (R-3243 / tabichat#51): one literal token, opening a line, in 40 lines ------
+check("POSITIVE: the pinned literal, plain, is a marker",
+  wakeInFlightMarker("RUN IN FLIGHT\n"), true);
+check("POSITIVE: so is the token with its named step after a colon",
+  wakeInFlightMarker("RUN IN FLIGHT: the gate run, then the report\n"), true);
+check("POSITIVE: and under a heading, a bullet, a quote, or bold",
+  wakeInFlightMarker("## RUN IN FLIGHT\n1. the gate, then the report\n") &&
+  wakeInFlightMarker("- RUN IN FLIGHT — the audit leg\n") &&
+  wakeInFlightMarker("> RUN IN FLIGHT\n") &&
+  wakeInFlightMarker("**RUN IN FLIGHT**: the push, then the handback\n"), true);
+check("POSITIVE: indentation does not un-write a marker line",
+  wakeInFlightMarker("   RUN IN FLIGHT: the report\n"), true);
+check("NEGATIVE C: the token inside a sentence states nothing about this leg",
+  wakeInFlightMarker("The lead said RUN IN FLIGHT and it was stale, so I did not obey it.\n"), false);
+check("NEGATIVE C: a bullet that quotes the token is not a marker line either",
+  wakeInFlightMarker("- the sheet once carried RUN IN FLIGHT before the leg closed\n"), false);
+check("NEGATIVE: the pinned spelling is pinned — a folded case is not the token",
+  wakeInFlightMarker("run in flight: the report\n"), false);
+check("NEGATIVE: a synonym is not the token (one shared spelling is why it exists)",
+  wakeInFlightMarker("MID-FLIGHT: the report\nIN FLIGHT: the report\n"), false);
+check("NEGATIVE: a value that closes the marker is a hold",
+  wakeInFlightMarker("RUN IN FLIGHT: none\n"), false);
+check("NEGATIVE: …and so is \"nothing\" in that position",
+  wakeInFlightMarker("**RUN IN FLIGHT** — nothing outstanding\n"), false);
 check("NEGATIVE: empty text, no marker", wakeInFlightMarker(""), false);
 check("NEGATIVE: a sheet of padding is not a marker", wakeInFlightMarker("x".repeat(400)), false);
+check("NEGATIVE: the marker's window is the first 40 lines — line 41 is not read",
+  wakeInFlightMarker(Array.from({ length: 40 }, (_, i) => `  field ${i + 1}: filled`).join("\n") + "\nRUN IN FLIGHT: the report\n"), false);
+check("…and line 40 IS (the control that could have said otherwise)",
+  wakeInFlightMarker(Array.from({ length: 39 }, (_, i) => `  field ${i + 1}: filled`).join("\n") + "\nRUN IN FLIGHT: the report\n"), true);
+check("the window is exported, not a magic number buried in a loop", RUN_IN_FLIGHT_LINES, 40);
 check("wake does NOT authorise resuming work (the no-self-start rule)", wakeDirective("/p").includes("WAIT for a dispatch"), true);
-// RE-PAIRED by leg 2261 (`R-3243`), NOT deleted. The cell above is now the NEGATIVE half of a pair: a
-// seat whose sheet marks nothing unfinished is still told exactly what it was told before. The cells
-// below pin the one arm the sheet can open, the guard that keeps it a finish rather than a start, and
-// the four ways a marker must NOT fire. Delete any negative here and this change becomes the
+// RE-PAIRED by leg 2261 (`R-3243`, `tabichat#51`), NOT deleted. The cell above is now the NEGATIVE
+// half of a pair: a seat whose sheet carries no marker is still told exactly what it was told before.
+// The cells below pin the one arm the token opens, the guard that keeps it a finish rather than a
+// start, and the ways a marker must NOT fire. Delete any negative here and this change becomes the
 // self-start rule the owner's law exists to stop — which is what these cells are for.
 const WF_HOLD = wakeDirective("/p", "", "", null, false);
 const WF_RESUME = wakeDirective("/p", "", "", null, true);
-check("POSITIVE: a sheet that marks an act in flight resumes that act, no dispatch awaited",
-  WF_RESUME.includes("RESUME the act it names"), true);
-check("POSITIVE: and it is told to land the report, naming the path", WF_RESUME.includes("naming the report path"), true);
+const WPREFIX = "[tabichat][renew] this seat was renewed. Your handoff is /same";
+check("POSITIVE: a marker resumes the named run in this same turn, no dispatch awaited",
+  WF_RESUME.includes("continue the named run at its named step this same turn"), true);
+check("POSITIVE: and it keeps the load-bearing half of the adopted sentence",
+  WF_RESUME.includes("a renewal extends time, not scope"), true);
+check("POSITIVE: it is told to land the report, naming the path", WF_RESUME.includes("naming the report path"), true);
 check("POSITIVE: the resume arm does NOT tell it to wait", WF_RESUME.includes("WAIT for a dispatch"), false);
-check("NEGATIVE: the resume arm is scoped — a finish, never a start", WF_RESUME.includes("never a start"), true);
-check("NEGATIVE: and it keeps the no-self-start guard in its own words", WF_RESUME.includes("do not open a new task") && WF_RESUME.includes("do not pick a venue"), true);
-check("NEGATIVE: nothing in the resume arm invites work the sheet does not name", /new task|another leg|whatever is pending/.test(WF_RESUME.replace("do not open a new task", "")), false);
-check("NEGATIVE A: a closed marker still holds — the shipped sentence is untouched",
+check("NEGATIVE: the resume arm is scoped — the marker authorises nothing beyond the run",
+  WF_RESUME.includes("no new task, no new venue, and no step the sheet does not name"), true);
+check("NEGATIVE: and no word in it invites a fresh start", /\bstart\b/.test(WF_RESUME), false);
+check("NEGATIVE A: no marker means today's sentence, untouched",
   WF_HOLD.includes("WAIT for a dispatch") && WF_HOLD.includes("renewed, holding"), true);
 check("NEGATIVE A: byte for byte what the no-marker call answered before this change",
   WF_HOLD, wakeDirective("/p"));
-check("NEGATIVE A: and it carries no resume clause", WF_HOLD.includes("RESUME the act"), false);
+check("NEGATIVE A: and it carries no resume clause", WF_HOLD.includes("continue the named run"), false);
+check("NEGATIVE A: an unreadable sheet is the same arm (head empty -> no marker)",
+  wakeDirective("/p", "", "", null, wakeInFlightMarker(wakeSheetHead(`${tmpdir()}/no-such-2261-dir/RESUME-x.md`))).includes("WAIT for a dispatch"), true);
 check("NEGATIVE B: no sheet means no resume, even if a caller says in-flight",
-  wakeDirective(null, "", "", null, true).includes("RESUME the act"), false);
+  wakeDirective(null, "", "", null, true).includes("continue the named run"), false);
 check("NEGATIVE B: the no-handoff arm keeps its own sentence and its HOLD tail",
   wakeDirective(null, "", "", null, true).includes("NO RESUME file") && wakeDirective(null, "", "", null, true).includes(WAKE_HOLD_TAIL), true);
 const refusedArm = wakeDirective(null, "", "", { name: "RESUME-lane1-000000.md", reason: "answers 2/7 blocks", scanned: 3, truncated: false, dirs: ["/tmp/tabichat"] }, true);
 check("NEGATIVE B: a REFUSED sheet is still refused, never resumed",
-  refusedArm.includes("REFUSED") && !refusedArm.includes("RESUME the act"), true);
-check("the LEAD arm is out of scope: an in-flight marker never rewrites the restore duty",
+  refusedArm.includes("REFUSED") && !refusedArm.includes("continue the named run"), true);
+check("the LEAD arm is out of scope: a marker never rewrites the restore duty",
   wakeDirective("/p", "lane11", "", null, true).includes("FIRST ACT: publish the restore line"), true);
 check("the LEAD arm gains no worker resume clause either",
-  wakeDirective("/p", "lane11", "", null, true).includes("RESUME the act"), false);
+  wakeDirective("/p", "lane11", "", null, true).includes("continue the named run"), false);
 check("wake with no handoff says there is none", wakeDirective(null).includes("NO RESUME file"), true);
 check("wake with no handoff still ends in HOLD", wakeDirective(null).includes("HOLD"), true);
 check("wake with no handoff forbids resuming from memory", wakeDirective(null).includes("from memory"), true);
@@ -665,6 +681,32 @@ check("EXECUTED as lead: handoff path present", w5.sent[0].content.includes("RES
 const w6 = await runWake([{ path: "/dur/x.md", bytes: 500 }], {});
 check("EXECUTED as worker: line is the lane form", w6.sent[0].content.includes("renewed, holding"), true);
 check("EXECUTED as worker: line carries no restore instruction", w6.sent[0].content.includes("restore"), false);
+// --- EXECUTED on BOTH arms of the marker (R-3243 / tabichat#51). These are the live-pair proof, run
+// in-process: `wakeRenewedSeat` is the shipped act, it performs the real `wakeSheetHead` read of a real
+// file on disk, and the assertion is on the string the seat actually received. A seat restart is owed
+// only if this route cannot reach the arm — and it reaches both, so no seat is restarted for a test.
+const A9W = join(tmpdir(), `2261-wake-${process.pid}`);
+mkdirSync(A9W, { recursive: true });
+writeFileSync(join(A9W, "RESUME-lane20-0554ee.md"), "leg 2261 — the marker pair\n  venue: work9/tabichat-2261\n  task and the spec path it came from: specs/wake-marker-2261.md\n  branch tip 1111111, nothing uncommitted or unpushed\nRUN IN FLIGHT: the gate run, then the report\n  next steps, in order: push, then the room line\n  report path: specs/wake-marker-2261-report.md\n  HOLD flags — no merge, no deploy\n");
+writeFileSync(join(A9W, "RESUME-lane21-0554ee.md"), "leg 2261 — the closed arm\n  venue: work9/tabichat-2261\n  task and the spec path it came from: specs/wake-marker-2261.md\n  branch tip 2222222, nothing uncommitted or unpushed\n  mid-flight right now: nothing, the leg is closed\n  next steps, in order: none\n  report path: specs/wake-marker-2261-report.md\n  HOLD flags — hold for a dispatch\n");
+const wm1 = await runWake([{ path: join(A9W, "RESUME-lane20-0554ee.md"), bytes: 500 }]);
+check("EXECUTED with the marker: the seat RECEIVES the resume clause through the shipped act",
+  wm1.sent[0].content.includes("continue the named run at its named step this same turn"), true);
+check("EXECUTED with the marker: and it still says a renewal extends time, not scope",
+  wm1.sent[0].content.includes("a renewal extends time, not scope"), true);
+check("EXECUTED with the marker: it does NOT receive the hold sentence",
+  wm1.sent[0].content.includes("WAIT for a dispatch"), false);
+check("EXECUTED with the marker: the leg note is still appended to it",
+  wm1.sent[0].content.includes("It names leg 2261"), true);
+const wm2 = await runWake([{ path: join(A9W, "RESUME-lane21-0554ee.md"), bytes: 500 }]);
+check("EXECUTED without the marker: the seat receives today's hold sentence",
+  wm2.sent[0].content.includes("renewed, holding") && wm2.sent[0].content.includes("WAIT for a dispatch"), true);
+check("NEGATIVE: …and the prose form of the same claim (no token written) is not a marker",
+  wm2.sent[0].content.includes("continue the named run"), false);
+check("and both arms share the shipped prefix (the sentence is extended, not forked)",
+  wakeDirective("/same", "", "", null, true).startsWith(WPREFIX) &&
+  wakeDirective("/same", "", "", null, false).startsWith(WPREFIX), true);
+rmSync(A9W, { recursive: true, force: true });
 check("the hold lives in the renew command handler, not at each caller", renewHandler.includes("shouldHoldBeforeRenew(nick, LEAD_NICK)"), true);
 check("and it is published BEFORE newSession, which is the whole point", renewHandler.indexOf("shouldHoldBeforeRenew") < renewHandler.indexOf("await ctx.newSession("), true);
 check("auto-renew does not get its own copy of the hold (single door)", (index.match(/shouldHoldBeforeRenew\(nick, LEAD_NICK\)/g) ?? []).length, 2);
@@ -1956,47 +1998,52 @@ check("wakeLegNote prints the leg the pointed-at sheet names, to the seat that h
 check("...and it says plainly when that is READ rather than CHECKED", wakeLegNote(join(A9, "RESUME-lane6-0554ee.md"), {}).includes("READ, not checked"), true);
 check("...and it refuses to pretend when the sheet disagrees with the seat", wakeLegNote(join(A9, "RESUME-lane6-0554ee.md"), { MQTT_LEG: "959" }).includes("Do NOT obey it"), true);
 check("NEGATIVE: no file, no note — it never invents a leg", wakeLegNote(`${A9}/RESUME-nope-000000.md`, {}), "");
-// --- R-3243, read off the real sheets this audit already writes ----------------------------------
-check("READ FROM A REAL SHEET: a filled mid-flight line is a marker",
-  wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane3-0554ee.md"))), true);
-check("READ FROM A REAL SHEET: and the directive that results resumes the act",
-  wakeDirective(join(A9, "RESUME-lane3-0554ee.md"), "", "", null, wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane3-0554ee.md")))).includes("RESUME the act it names"), true);
-check("READ FROM A REAL SHEET: a closed sheet holds, and its sentence is today's",
+// --- R-3243 / tabichat#51, read off real sheet files on disk --------------------------------------
+writeFileSync(join(A9, "RESUME-lane22-0554ee.md"), "leg 2261 — the token on disk\n  venue: work9\n  task and the spec path it came from: specs/wake-marker-2261.md\n  branch tip 3333333, nothing uncommitted\nRUN IN FLIGHT: the report, then the push\n  next steps, in order: the push\n  report path: specs/wake-marker-2261-report.md\n  HOLD flags — none\n");
+check("READ FROM A REAL SHEET: a written token is a marker",
+  wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane22-0554ee.md"))), true);
+check("READ FROM A REAL SHEET: and the directive built from those bytes resumes",
+  wakeDirective(join(A9, "RESUME-lane22-0554ee.md"), "", "", null, wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane22-0554ee.md")))).includes("continue the named run"), true);
+check("NEGATIVE: a sheet that DESCRIBES mid-flight work in words but never writes the token holds",
+  wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane3-0554ee.md"))), false);
+check("READ FROM A REAL SHEET: a closed sheet is not a marker",
   wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane6-0554ee.md"))), false);
-check("READ FROM A REAL SHEET: and its directive still says WAIT for a dispatch",
-  wakeDirective(join(A9, "RESUME-lane6-0554ee.md"), "", "", null, wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane6-0554ee.md")))).includes("WAIT for a dispatch"), true);
 check("NEGATIVE: a sheet that is the template verbatim claims nothing (iid 32's stub)",
   wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane8-0554ee.md"))), false);
 check("NEGATIVE: no path reads as no head, and no head reads as no marker",
   wakeSheetHead(null) === "" && wakeInFlightMarker(wakeSheetHead(null)) === false, true);
 check("NEGATIVE: a directory wearing the sheet name is still not a marker",
   wakeInFlightMarker(wakeSheetHead(join(A9, "RESUME-lane7-0554ee.md"))), false);
-// The bound, measured rather than asserted: HANDOFF_HEAD_BYTES is what the pointer reads, so a marker
-// written below it is NOT seen. Paired so the cell cannot pass on a file that never had a marker at all.
+// Both bounds, measured from each side so neither cell can pass on a file that never had a marker.
 const FAR = join(A9, "RESUME-lane4-0554ee.md");
-writeFileSync(FAR, `leg 961 — the bound\n  venue: work9\n  task and the spec path it came from: specs/bound-961.md\n  branch tip 1111111, nothing uncommitted\n  report path: specs/bound-961-report.md\n  HOLD flags — none\n` + "p".repeat(HANDOFF_HEAD_BYTES) + "\n## NOT REACHED YET\n1. the report\n");
-check("the head bound is what decides: a marker below 8192 bytes is not read",
+writeFileSync(FAR, "leg 2261 — the byte bound\n  venue: work9\n" + "p".repeat(HANDOFF_HEAD_BYTES) + "\nRUN IN FLIGHT: the report\n");
+check("the read bound is what decides: a token past HANDOFF_HEAD_BYTES is not seen",
   wakeInFlightMarker(wakeSheetHead(FAR)), false);
-writeFileSync(FAR, `leg 961 — the bound\n## NOT REACHED YET\n1. the report\n` + "p".repeat(HANDOFF_HEAD_BYTES));
-check("…and the SAME marker above it is (the control that could have said otherwise)",
+writeFileSync(FAR, "leg 2261 — the byte bound\nRUN IN FLIGHT: the report\n" + "p".repeat(HANDOFF_HEAD_BYTES));
+check("…and the SAME token inside it is (the control that could have said otherwise)",
   wakeInFlightMarker(wakeSheetHead(FAR)), true);
+// the line window bites before the byte window whenever lines are short: 40 lines of ~24 bytes is ~1 KB,
+// so a sheet can sit well inside 8192 bytes and still lose a marker on line 41.
+writeFileSync(FAR, Array.from({ length: 41 }, (_, i) => `  f${i}: filled`).join("\n") + "\nRUN IN FLIGHT: the report\n");
+check("the marker's own 40-line window is the tighter bound on a short-line sheet",
+  statSync(FAR).size < HANDOFF_HEAD_BYTES && wakeInFlightMarker(wakeSheetHead(FAR)) === false, true);
 check("wakeLegNote still reads the leg from those same bytes (no behavior moved)",
   wakeLegNote(join(A9, "RESUME-lane3-0554ee.md"), {}).includes("It names leg 959"), true);
-// the law and the shipped line must not disagree (R-3243 asked for both texts in one commit)
+// the law and the shipped line must not disagree (both texts, one commit)
 const AGENTSLAW = readFileSync(join(SRC, "..", "..", "..", "AGENTS.md"), "utf8");
 const USEDOC = readFileSync(join(SRC, "..", "..", "..", "docs", "use.md"), "utf8");
-check("AGENTS.md's wake law carries the in-flight branch, not only the hold",
-  AGENTSLAW.includes("OPENS with an in-flight marker"), true);
+check("AGENTS.md's wake law carries the token branch, not only the hold",
+  AGENTSLAW.includes("OPENS with the") && AGENTSLAW.includes("RUN IN FLIGHT") && AGENTSLAW.includes("FIRST 40 lines"), true);
 check("…and it holds the no-self-start law as a SCOPE, not a deletion",
   AGENTSLAW.includes("FINISHING what it says is running, never BEGINNING"), true);
 check("NEGATIVE: the old absolute instruction is gone from AGENTS.md",
   AGENTSLAW.includes("Do NOT resume your old leg from the handoff"), false);
 check("docs/use.md agrees with the shipped line instead of forbidding it",
-  USEDOC.includes("if its head opens a mid-flight line") && USEDOC.includes("what was running, not what to start"), true);
+  USEDOC.includes("literal marker `RUN IN FLIGHT`") && USEDOC.includes("what was running, not what to start"), true);
 check("NEGATIVE: and it does not tell a seat to start something new",
   USEDOC.includes("Self-assigning the next task is not what the handoff authorises"), false);
-check("the marker's vocabulary stays inside the shipped mid-flight block",
-  ["mid-flight", "not reached", "in flight"].every((p) => JSON.stringify(readFileSync(join(SRC, "ctxwarn.ts"), "utf8")).includes(p)), true);
+check("the sheet head is read once, in one place, by the pointer",
+  (LA.match(/readFileSync\(path, \"utf8\"\)\.slice\(0, HANDOFF_HEAD_BYTES\)/g) || []).length, 1);
 check("...and no path at all is still no note", wakeLegNote(null, {}), "");
 check("the wake line still carries the shipped sentence, with the leg note added beside it",
   [wakeDirective(join(A9, "RESUME-lane3-0554ee.md"), "", wakeLegNote(join(A9, "RESUME-lane3-0554ee.md"), {})).includes("it does not say what you are authorised to do next"),

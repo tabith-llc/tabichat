@@ -44,7 +44,7 @@
 
 ### Fixed
 
-- A seat that wakes from a renew now finishes the work its own handoff says is still running, instead of waiting to be told: the wake line reads the mid-flight marker in the sheet it already points at, and when that marker names an unfinished act the seat resumes it and lands its report. A sheet that says nothing is in flight, a sheet the seat cannot read, and a seat with no handoff at all are told what they were told before — post one line, then hold.
+- A seat that wakes from a renew now finishes the work its own handoff says is still running, instead of waiting to be told (`tabichat#51`): the wake line reads the literal `RUN IN FLIGHT` marker from the sheet it already points at, and when that marker is there the seat posts one line, continues the named run at its named step in the same turn, and lands its report — a renewal extends time, not scope. A sheet without the marker, a sheet the seat cannot read, and a seat with no handoff at all are told exactly what they were told before: post one line, then hold.
 - `docs/use.md` now says the room is a setting like the other names on the connection: there is a `MQTT_ROOM` row in the "they MUST BE CONFIGURED" table, and the quickstart says `demo` is only the example. The room your seats launch into has to be the room the broker's ACL was minted for, and the name on that side of the pair is `TABICHAT_ROOM` (tabichat#38)
 
 ## [0.1.3] - 2026-11-05
