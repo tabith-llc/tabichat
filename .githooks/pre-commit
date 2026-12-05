@@ -214,7 +214,7 @@ run_prior_hook() {
 PATTERNS=$(mktemp "$GDIR/.forbidden-strings.XXXXXX") || die "cannot create a temp pattern file in $GDIR"
 chmod 600 "$PATTERNS" 2>/dev/null
 cleanup() { [ -n "$PATTERNS" ] && rm -f "$PATTERNS"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'cleanup; exit 130' INT; trap 'cleanup; exit 143' TERM
 
 # hex -> octal printf escapes, in pure sh. Two chars at a time, taken off the front of the line with
 # ${var%"${var#?}"} so the loop needs no cut/head/wc — no external command is involved in decoding.
