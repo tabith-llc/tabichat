@@ -158,7 +158,7 @@ check("(e) and the stamp changed no other payload key", Object.keys(stampedWire(
 // (f) the wiring: the publish path calls the stamp at the one place {me} expands, and /say is not
 // touched — the human's own hand keeps rendering as it always did.
 const stampIndex = readFileSync(join(import.meta.dir, "..", "extensions", "tabichat", "index.ts"), "utf8");
-check("(f) the publish path stamps where {me} expands", stampIndex.includes("stampNick(expandMe(params.message, nick), nick)"), true);
+check("(f) the publish path stamps where {me} expands", stampIndex.includes("stampNick(authorText, nick)") && stampIndex.includes("expandMe(params.message, nick)"), true);
 check("(f) NEGATIVE — no second stamp site was added", stampIndex.split("stampNick(").length - 1, 1);
 check("(f) the human slash command publishes unstamped text", /pi\.registerCommand\("say"[\s\S]{0,900}?publishRoom\(\{ nick, message: text,/.test(stampIndex), true);
 
@@ -797,6 +797,22 @@ check("the refusal says nothing was published", postTooLongNote(2600, 2500).incl
 // three distinct facts so no lane has to guess which number is which.
 check("the refusal states the total, not as if it were the excess", postTooLongNote(2600, 2500).includes("2600 characters, 100 over the 2500 cap"), true);
 check("the refusal never says 'N characters over the M cap' with N as the total", /\d+ characters over the/.test(postTooLongNote(2600, 2500)), false);
+
+// --- WHAT THE CAP MEASURES: the author's text, not the stamped wire -------------------------------
+// The stamp is this code's bytes, not the writer's, so a post whose own text sits at the cap used to be
+// refused for characters it never wrote. The judgement measures the value taken BEFORE `stampNick`;
+// what travels is unchanged — stamp and "@<to> " prefix included — and no cap number moved.
+const CAP_NICK = "lane1";
+const STAMP_BYTES = stamped("x", CAP_NICK).length - "x".length;
+check("the stamp is measured, not assumed, and it is what tips an at-cap post over", STAMP_BYTES > 0 && stamped(longText(2500), CAP_NICK).length > 2500, true);
+check("(a) an author body of exactly the cap is not refused for the stamp's bytes", postLengthVerdict(expandMe(longText(2500), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, true);
+check("(a) and the stamped wire is exactly what the old measurement refused", postLengthVerdict(stamped(longText(2500), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, false);
+check("(b) NEGATIVE — an author body one over the cap is still refused", postLengthVerdict(expandMe(longText(2501), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, false);
+check("(b) and the refusal still states the author's total and the cap", postTooLongNote(2501, 2500).includes("2501 characters, 1 over the 2500 cap"), true);
+check("(c) MQTT_POST_MAX still governs the author's text", postLengthVerdict(expandMe(longText(401), CAP_NICK), CAP_NICK, "lane16", postMax("400")).ok, false);
+check("(c) and the override lets an author body under it through", postLengthVerdict(expandMe(longText(400), CAP_NICK), CAP_NICK, "lane16", postMax("400")).ok, true);
+check("(w) the cap site measures the author's value, not the stamped one", stampIndex.includes("postLengthVerdict(authorText, nick, OWNER_NICK, POST_MAX)"), true);
+check("(w) NEGATIVE — the stamped text is never handed to the cap again", stampIndex.includes("postLengthVerdict(text,"), false);
 
 // --- provenance on inbound lines. A lane published six re-dispatches it had never
 // received, and nothing inside that lane could refute it: the only message ids a lane ever saw

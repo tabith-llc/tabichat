@@ -1065,7 +1065,11 @@ export default function (pi: ExtensionAPI) {
           };
         // {me} expands first, then the code stamps the resolved nick in front of the line: the
         // writer never supplies its own name, so the text says who spoke whatever the prose says.
-        let text = stampNick(expandMe(params.message, nick), nick);
+        // The cap below measures `authorText`, the writer's own bytes: the stamp and the "@<to> "
+        // prefix are added by this code, and charging them to the writer is how a post sitting at
+        // the edge was refused for characters it never wrote.
+        const authorText = expandMe(params.message, nick);
+        let text = stampNick(authorText, nick);
         // The addressee is a FIELD, and the visible "@<to> " prefix is a courtesy to the human
         // clients and to older receivers — it is NOT how delivery is decided any more (mention.ts).
         // A token quoted in the body therefore routes nothing while this field is set.
@@ -1081,9 +1085,10 @@ export default function (pi: ExtensionAPI) {
             ],
           };
         }
-        // measured before anything goes on the wire: a post over the cap is refused outright, so
-        // the room never carries a worklog and the lane is told where that text belongs
-        const fit = postLengthVerdict(text, nick, OWNER_NICK, POST_MAX);
+        // measured before anything goes on the wire, and measured on the AUTHOR'S text: a post over
+        // the cap is refused outright, so the room never carries a worklog and the lane is told where
+        // that text belongs. What travels is `text`, stamp and prefix included — the wire is unchanged.
+        const fit = postLengthVerdict(authorText, nick, OWNER_NICK, POST_MAX);
         if (!fit.ok) {
           const note = postTooLongNote(fit.len, fit.max);
           ctx.ui.notify(`[tabichat] ${note}`, "warning");
