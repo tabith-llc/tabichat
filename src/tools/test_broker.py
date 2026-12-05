@@ -246,6 +246,33 @@ for name in clients:
     check("%s calls a resolver" % name, "resolve_broker(" in text or "resolve_broker_url(" in text, True)
     check("%s keeps no venue default" % name, 'os.environ.get("MQTT_HOST", ' in text, False)
 
+# --- 4b. THE HUMAN TOOLS READ WHAT THE WRITERS WRITE -----------------------------------------
+# A one-shot sender that subscribes nothing cannot tell a delivered line from one the broker threw
+# away: the publish call succeeds either way, so its only honest answer is the line coming back. The
+# CLI has dual-read the room for some time (`on_connect` subscribes TOPIC and the msg/+ leaves);
+# these cells hold the manual tool to the same shape and to the same rule about what it may claim.
+_tool = open(os.path.join(SRC, "mqtt_tool.py"), encoding="utf-8").read()
+check("mqtt_tool.py subscribes the flat room topic", 'filters = [TOPIC]' in _tool, True)
+check("and the per-sender leaf family alongside it", "msg_wild(TOPIC)" in _tool and "msg/+" in _tool, True)
+check(
+    "...in ONE subscribe call, so the SUBACK codes pair with the filters one for one",
+    "client.subscribe([(f, 0) for f in filters])" in _tool, True,
+)
+check("NEGATIVE — it does not subscribe the leaves ONLY and go deaf to the flat topic", "filters = [msg_wild(TOPIC)]" in _tool, False)
+check(
+    "its success line says whether the line came back, so a routed drop is not a bare success",
+    "came back on" in _tool and "never came back" in _tool, True,
+)
+check(
+    "NEGATIVE — no unconditional success wording survives the drop case",
+    'print(f"Sent as {nick}' in _tool and 'return 0' in _tool and "Write confirmed" not in _tool,
+    False,
+)
+# The publish path is deliberately UNCHANGED: the flat topic stays legal for a human tool until the
+# write flip is decided, and a leg about reading must not smuggle that decision in beside it.
+check("mqtt_tool.py still publishes the flat topic it was given", "client.publish(TOPIC," in _tool, True)
+check("NEGATIVE — it does not start writing the leaf on its own", 'publish(f"chat/' in _tool, False)
+
 # THE OTHER HALF OF THE SITE-AGNOSTIC RULING, ON THE TLS SIDE: the transport module used to carry a
 # `DEFAULT_URL` pointing at one operator's box. It must not come back, in either language.
 # SUBSTRING SEARCH WOULD LIE HERE: tlsenv.py names DEFAULT_URL in the prose that explains why it is
