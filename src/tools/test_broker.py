@@ -263,10 +263,38 @@ check(
     "its success line says whether the line came back, so a routed drop is not a bare success",
     "came back on" in _tool and "never came back" in _tool, True,
 )
+# The confirmation wording must live ONLY inside the `if seen:` block, and this is read from the
+# parse tree, not from the file: whole-file presence of the string is true of a tool that prints it
+# unconditionally on the drop path too, which is a cell that cannot fail on the thing it names.
+# Locating the guard by STRUCTURE is what makes the cell able to say "only here".
+_tool_ast = ast.parse(_tool)
+_seen_if = next(
+    (_n for _n in ast.walk(_tool_ast)
+     if isinstance(_n, ast.If) and any(isinstance(_t, ast.Name) and _t.id == "seen" for _t in ast.walk(_n.test))),
+    None,
+)
+_in_guard = {id(_n) for _n in ast.walk(_seen_if)} if _seen_if is not None else set()
+
+
+def _tool_strings_outside_guard():
+    out = []
+    for _n in ast.walk(_tool_ast):
+        if id(_n) in _in_guard:
+            continue
+        if isinstance(_n, ast.Constant) and isinstance(_n.value, str):
+            out.append(_n.value)
+    return out
+
+
+_guard_has = _seen_if is not None and any(
+    isinstance(_n, ast.Constant) and isinstance(_n.value, str) and "Write confirmed" in _n.value
+    for _n in ast.walk(_seen_if)
+)
+_outside_has = any("Write confirmed" in _s for _s in _tool_strings_outside_guard())
 check(
-    "NEGATIVE — no unconditional success wording survives the drop case",
-    'print(f"Sent as {nick}' in _tool and 'return 0' in _tool and "Write confirmed" not in _tool,
-    False,
+    "NEGATIVE — the confirmation wording lives ONLY inside the `if seen:` block",
+    "guarded=%s,outside=%s" % (_guard_has, _outside_has),
+    "guarded=True,outside=False",
 )
 # The publish path is deliberately UNCHANGED: the flat topic stays legal for a human tool until the
 # write flip is decided, and a leg about reading must not smuggle that decision in beside it.
