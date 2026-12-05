@@ -91,7 +91,7 @@ case "$EXT" in
     # it and bun cannot run a shell file — the same split recorded above for every other member of both arrays.
     # Its acceptance test is AGREEMENT with the shipped gate on the same sheet in the same process, not a pass
     # count: the tool it judges exists because a hand-written copy of that bar drifted in both directions.
-    GATES=(test_mention.ts test_ctxwarn.ts test_errnote.ts test_exitlog.ts test_roommsg.ts test_notice_prefix.ts test_mentionq.ts test_laneadmin.ts test_broker.ts test_steer.ts test_ctx_scope.ts test_ctx_handle.ts test_tlsopts.ts test_diaglog_routing.ts test_roomlog.ts test_deploy_closure.ts test_preflight_renew.ts typecheck_ext.ts)
+    GATES=(test_mention.ts test_ctxwarn.ts test_errnote.ts test_exitlog.ts test_roommsg.ts test_notice_prefix.ts test_mentionq.ts test_laneadmin.ts test_broker.ts test_steer.ts test_ctx_scope.ts test_ctx_handle.ts test_tlsopts.ts test_diaglog_routing.ts test_roomlog.ts test_deploy_closure.ts test_preflight_renew.ts test_force_gate.ts typecheck_ext.ts)
     # NOT deploy gates, on purpose: these need docker and an image, and a deploy gate that depends on
     # host tooling is a gate that fails for reasons unrelated to the code (the same lesson that put
     # `env -u MQTT_LEAD_NICK` below). They are PHYSICAL checks, and this array is now READ, not just
