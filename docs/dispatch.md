@@ -105,9 +105,11 @@ The options:
 - **`overlap=`** — what becomes of a fire that could NOT take the lock, because
   the last run of that job is still going. `hold-and-log` (the answer when you
   say nothing) keeps the slot and runs it once the lock is free; `drop-and-log`
-  gives the slot up. Both write the history row and announce the hold. No value
-  runs two copies of a job at once — the lock prevents that, and this field
-  only decides the fate of the fire the lock turned away.
+  gives the slot up. Both write the history row and announce the hold. No
+  overlap value switches the lock off: while one fire of a job holds the lock,
+  the job's other fire waits or gives up, and this field decides which. The
+  lock is mutual exclusion, not slot de-duplication — two tickers on one
+  schedule file are a different face of it, covered in the workflow below.
 
 ## The workflow
 
@@ -149,14 +151,29 @@ The options:
    in the room, because a job that quietly stopped is the answer nobody wanted.
 6. **Read the history.** The ledger file holds one JSON object per line, with
    the keys `utc`, `job`, `slot`, `outcome`, `reason`, `msgId`, `to`, `present`.
-   The outcomes you will see: `fired` and `late` (a delivery happened; `late`
-   says how late), `held` and `dropped` (a fire that lost the lock), `skipped`
-   (a missed slot the job said to skip), then `sent` — only when the broker
-   answered the write, which goes out at QoS 1 and is waited for — or `failed`
-   with the cause, and `acked` when the addressee's receipt is seen. A write is
-   never journalled as done on the strength of bytes alone. When the addressee
-   is away, the fire is recorded as not delivered and stays owed; what happens
-   next follows the job's own `missed` setting.
+   The outcomes you will see: `fired` and `late` (the module took the slot and
+   wrote the line; `late` says how late), `held` and `dropped` (a fire that
+   lost the lock), `skipped` (a missed slot the job said to skip), then `sent`
+   — the broker answered the write, which goes out at QoS 1 and is waited for
+   — or `failed` with the cause, and `acked` when the addressee's receipt is
+   seen.
+
+   Read the ack rows for what they are. `sent` says the broker received the
+   write; it does not say the line routed anywhere or that anyone saw it, and
+   on some brokers a post the broker's own rules do not route is still
+   answered. The outcome that says a lane saw the line is `acked`, and the
+   module writes it only when it actually observes the addressee's receipt —
+   no receipt observed, no `acked` row, and the question of delivery stays
+   open rather than answered. When the addressee is away, the fire is recorded
+   as not delivered and stays owed; what happens next follows the job's own
+   `missed` setting.
+
+- **The lock does not cover two tickers on one file.** The job lock is mutual
+  exclusion, not slot de-duplication: two tickers pointed at one schedule file
+  fire the same slot twice — the second takes the lock the instant the first
+  releases it, and each process keeps its own next-due in memory, the ledger's
+  own history being read for the anchor only at boot. Nothing in the product
+  says otherwise.
 
 ## How this differs from mention injection
 
