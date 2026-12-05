@@ -2895,7 +2895,8 @@ export default function (pi: ExtensionAPI) {
       return undefined;
     }
     const tool = String(event.toolName ?? "");
-    const input = (event.rawInput ?? {}) as { path?: unknown; file_path?: unknown; command?: unknown };
+    // pi sends event.input; rawInput is the pre-1.8 shape — accept both so the RESUME-path exemption can fire.
+    const input = (event.input ?? event.rawInput ?? {}) as { path?: unknown; file_path?: unknown; command?: unknown };
     const target = String(input.path ?? input.file_path ?? "");
     const isSelf = target !== "" && target === resumeFile;
     if ((WRITE_TOOLS_SELF.includes(tool) && isSelf) || READ_TOOLS_SELF.includes(tool)) return undefined;
