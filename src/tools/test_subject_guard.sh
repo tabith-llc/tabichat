@@ -100,7 +100,7 @@ HELPER=$(resolve_helper "$ambient_consulted")
 # ---- the config world every cell after this line runs in, supplied here rather than inherited ----
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/subject-guard.XXXXXX") || { printf 'subject-guard: no tmpdir\n' >&2; exit 1; }
 cleanup() { [ -n "${KEEP_TMP:-}" ] || rm -rf "$TMP"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'cleanup; exit 143' INT TERM
 : > "$TMP/no-global"; mkdir -p "$TMP/home"
 GIT_CONFIG_GLOBAL="$TMP/no-global"; HOME="$TMP/home"; export GIT_CONFIG_GLOBAL HOME
 

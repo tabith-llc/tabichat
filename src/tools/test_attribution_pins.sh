@@ -40,7 +40,7 @@ sh -n "$CHK" 2>/dev/null && ok "the gate parses under sh" || bad "the gate parse
 
 SCR=$(mktemp -d "${TMPDIR:-/tmp}/attrib-XXXXXX") || { printf 'no scratch dir\n' >&2; exit 1; }
 cleanup() { [ -n "${KEEP_SCR:-}" ] || rm -rf "$SCR"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'cleanup; exit 143' INT TERM
 
 # The violation class, each assembled at run time from two halves so this file stays clean of it.
 V_OWNER="per the own""er's word, ship it"

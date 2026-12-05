@@ -67,7 +67,7 @@ lacks()    { case "$1" in *"$2"*) bad "$3" "output CONTAINS '$2'";; *) ok "$3";;
 
 SCR=$(mktemp -d "${TMPDIR:-/tmp}/paho-skip-XXXXXX") || { printf 'no scratch dir\n' >&2; exit 1; }
 cleanup() { [ -n "${KEEP_SCR:-}" ] || rm -rf "$SCR"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'cleanup; exit 143' INT TERM
 BUN="${BUN:-$(command -v bun || true)}"
 GOOD_NAME="Tabith LLC"; GOOD_MAIL="info@tabith.com"
 

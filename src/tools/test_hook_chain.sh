@@ -50,7 +50,7 @@ lacks()    { case "$1" in *"$2"*) bad "$3" "output CONTAINS '$2'";; *) ok "$3";;
 
 SCR=$(mktemp -d "${TMPDIR:-/tmp}/hookchain-XXXXXX") || { printf 'no scratch dir\n' >&2; exit 1; }
 cleanup() { [ -n "${KEEP_SCR:-}" ] || rm -rf "$SCR"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'cleanup; exit 143' INT TERM
 
 cfgenv() { # cfgenv <clone> — the two config files this clone's world consists of
     printf 'GIT_CONFIG_GLOBAL=%s GIT_CONFIG_SYSTEM=%s' "$SCR/$(basename "$1")-global" "$SCR/$(basename "$1")-system"

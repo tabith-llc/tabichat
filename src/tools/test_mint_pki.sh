@@ -108,7 +108,7 @@ cleanup() { [ -n "${KEEP_SCR:-}" ] || rm -rf "$SCR"; }
 # claims otherwise — which is why the scratch root is a `mktemp -d` name and never a predictable path.
 # Measured at the leg that wrote this line, with a planted failing cell run against its own probe root:
 # rc 1, and zero `mintpki-*` directories left behind under that root.
-trap cleanup EXIT INT TERM HUP
+trap cleanup EXIT; trap 'cleanup; exit 143' INT TERM HUP
 
 # The two tracked inputs, rebuilt here so the cells control them and NEVER edit the repo's copies.
 ROSTER="$SCR/roster.txt"

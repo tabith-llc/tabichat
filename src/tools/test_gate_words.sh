@@ -84,7 +84,7 @@ write_fixture_set() { # -> the directory, which the caller points core.hooksPath
 
 SCR=$(mktemp -d "${TMPDIR:-/tmp}/gate-words-XXXXXX") || { printf 'no scratch dir\n' >&2; exit 1; }
 cleanup() { [ -n "${KEEP_SCR:-}" ] || rm -rf "$SCR"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'cleanup; exit 143' INT TERM
 GOOD_NAME="Tabith LLC"; GOOD_MAIL="info@tabith.com"
 # The config world every arm cell runs in. The check under test asks the CONFIG whether the host carries a
 # hook set, so a cell that inherited this box's global value would answer about the machine it happened to
