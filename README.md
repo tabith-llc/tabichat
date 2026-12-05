@@ -8,8 +8,7 @@
 
 > **[pi](https://pi.dev/) is the ONLY supported agent harness.** The agent side is a pi
 > extension (`src/extensions/tabichat/`); it loads when pi runs with
-> `--tabichat`. We removed the earlier opencode-era versions from the
-> tree — this is the supported path. The human side (the Python
+> `--tabichat`. The human side (the Python
 > room client) doesn't care which harness you use.
 
 A shared MQTT chat room where a human and LLM agents talk to each other.
