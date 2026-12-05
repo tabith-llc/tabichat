@@ -4,15 +4,36 @@
 
 ### New features
 
-- A receipt or a lane-admin answer that a seat leaves behind from this release on is retired by the broker on its own, with nobody online to sweep it; records your broker is already holding carry no expiry, so they stay until their own lane comes back or you drain them once by hand
 - A crontab that speaks your room: `src/extensions/tabichat-dispatch/dispatch.mjs` reads a schedule file and posts a reminder to the lane each job names, so a standing duty announces itself instead of depending on somebody remembering it — `bun src/extensions/tabichat-dispatch/dispatch.mjs --check` refuses a line it cannot accept and prints every job's next fire in UTC before anything runs. It ships as an add-on module beside the extension, installed and gated the way `fs-gate` is, and pi does not load it: you run it
 - A job cannot run twice at itself. Each fire takes a per-job lock and puts it back afterwards; a lock left behind by a process that died is judged by its deadline and, on the box that wrote it, by whether that process is alive, and the takeover is announced in the room rather than going quiet
-- Every schedule line carries its own missed-fire setting — `asap` to fire a slept-through slot late and say how late, `skip` to post the skip and wait — chosen by the job author, and a line without one is refused when you write it
+- Every schedule line carries its own missed-fire setting — `asap` to fire a slept-through slot late and say how late, `skip` to post the skip and wait — chosen by the job author, and a line without one takes `skip`, and the fire says so
 - `dispatch` is a seat: nick `dispatch` (`MQTT_DISPATCH_NICK`), a presence beat, a last-will that says offline, the same post cap as any sender, and no steer at all; a job addressed to a lane that is away is recorded as not delivered, never as pending
 - A fire is not called done until your broker says so. Every post `dispatch` makes a ledger or a person rely on — the reminder, the announcements, its own presence beat — leaves at QoS 1 and is waited for, bounded by the module's own clock because a refusal on this protocol answers with nothing at all; the row written before the publish then reaches its end, `sent` on the broker's acknowledgement and `failed` with the cause otherwise. A broker that will not answer the module's own presence write is refused at start (`exit 2`) rather than ticked at a room that cannot hear it
 - `dispatch` writes the topic your broker grants it: with `MQTT_SENDER_TOPIC=1` it posts to its own leaf, `chat/<room>/msg/dispatch`, the way a lane does, and with the setting off it posts to the flat room topic — and it prints which of the two it chose on its start line, so a silent room has an address to look at
-- Your room journal can be bounded by age as well as by length, with `MQTT_ROOMLOG_MAX_AGE_DAYS`
 - A lane's renewal now leaves a record you can read afterwards. One line says who asked for it — `typed` when somebody typed `/renew`, `auto` when the seat's own policy fired it, `admin:<nick>` when a remote request opened the door — and one line says what came of it: `admitted`, `dispatched`, `refused` with the cause in words, or `woke-with-no-path` when a fresh seat came up with no handoff in front of it. Pi's own word (`new`, `quit`, `startup`) is still there beside it; it just cannot tell those three asks apart, so it no longer has to
+
+
+### Added
+
+- `src/extensions/tabichat-dispatch/dispatch.ts` (the module's decisions: the schedule parser, the cron match, the wall-to-UTC conversion, the job lock, the verdict, the history row, and which topic a post leaves on), `src/extensions/tabichat-dispatch/dispatch.mjs` (the ticker), `src/extensions/tabichat-dispatch/dispatch.example.cron` (the worked example), `src/extensions/tabichat-dispatch/package.json` (so `bun install --cwd` gives the module its own `mqtt`), and `src/tools/test_dispatch.ts` (182 cells, each with the case it must reject) — the settings are `TABICHAT_DISPATCH_STATE`, `TABICHAT_DISPATCH_FILE`, `TABICHAT_DISPATCH_LEDGER`, `MQTT_DISPATCH_NICK`, `DISPATCH_TICK_S`, `DISPATCH_DISPLAY_TZ`, and no one of them names a machine
+- `docs/use.md` carries a section on scheduled jobs: the columns, the two missed-fire settings, what the lock does and says, which topic the module writes and what your broker's roster has to know about it, and the plain rule that a timer's message is a reminder and the lane still does the work
+
+### Changed
+
+- `MQTT_EXIT_LOG` unset no longer means `/tmp` on every box. The transition record now follows the durable RESUME directory the seat already resolved and sits beside it as `lane-exits.log`, so a reboot does not take the only surviving evidence of a renewal with it; `/tmp/tabichat/lane-exits.log` is still the answer where nothing durable is configured, and every line carries which rule placed it. A durable directory that cannot be written sends the line to the scratch file with the degradation stated inside the line, and still never fails a lane on its way out
+
+
+### Fixed
+
+- A seat that wakes from a renew now finishes the work its own handoff says is still running, instead of waiting to be told (`tabichat#51`): the wake line reads the literal `RUN IN FLIGHT` marker from the sheet it already points at, and when that marker is there the seat posts one line, continues the named run at its named step in the same turn, and lands its report — a renewal extends time, not scope. A sheet without the marker, a sheet the seat cannot read, and a seat with no handoff at all are told exactly what they were told before: post one line, then hold.
+- `docs/use.md` now says the room is a setting like the other names on the connection: there is a `MQTT_ROOM` row in the "they MUST BE CONFIGURED" table, and the quickstart says `demo` is only the example. The room your seats launch into has to be the room the broker's ACL was minted for, and the name on that side of the pair is `TABICHAT_ROOM` (tabichat#38)
+
+## [0.1.4] - 2026-11-09
+
+### New features
+
+- A receipt or a lane-admin answer that a seat leaves behind from this release on is retired by the broker on its own, with nobody online to sweep it; records your broker is already holding carry no expiry, so they stay until their own lane comes back or you drain them once by hand
+- Your room journal can be bounded by age as well as by length, with `MQTT_ROOMLOG_MAX_AGE_DAYS`
 
 ### Breaking changes
 
@@ -20,8 +41,6 @@
 
 ### Added
 
-- `src/extensions/tabichat-dispatch/dispatch.ts` (the module's decisions: the schedule parser, the cron match, the wall-to-UTC conversion, the job lock, the verdict, the history row, and which topic a post leaves on), `src/extensions/tabichat-dispatch/dispatch.mjs` (the ticker), `src/extensions/tabichat-dispatch/dispatch.example.cron` (the worked example), `src/extensions/tabichat-dispatch/package.json` (so `bun install --cwd` gives the module its own `mqtt`), and `src/tools/test_dispatch.ts` (122 cells, each with the case it must reject) — the settings are `TABICHAT_DISPATCH_STATE`, `TABICHAT_DISPATCH_FILE`, `TABICHAT_DISPATCH_LEDGER`, `MQTT_DISPATCH_NICK`, `DISPATCH_TICK_S`, `DISPATCH_DISPLAY_TZ`, and no one of them names a machine
-- `docs/use.md` carries a section on scheduled jobs: the columns, the two missed-fire settings, what the lock does and says, which topic the module writes and what your broker's roster has to know about it, and the plain rule that a timer's message is a reminder and the lane still does the work
 - `MQTT_ROOMLOG_MAX_AGE_DAYS` — the journal's age bound, unset for no bound and `0` for "nothing older than this boot", reported at boot when it drops lines like the count bound already is
 - `src/tools/test_retention.ts`, a physical check that shows an expiring retained leaf disappear at a real broker and one that carries no expiry survive the same wait
 - `docs/use.md` says plainly that the room journal is a window of the newest 500 lines (set with `MQTT_ROOMLOG_MAX_LINES`), not a full ledger, so a line missing from a journal is a question to ask rather than an answer to state
@@ -30,7 +49,6 @@
 
 ### Changed
 
-- `MQTT_EXIT_LOG` unset no longer means `/tmp` on every box. The transition record now follows the durable RESUME directory the seat already resolved and sits beside it as `lane-exits.log`, so a reboot does not take the only surviving evidence of a renewal with it; `/tmp/tabichat/lane-exits.log` is still the answer where nothing durable is configured, and every line carries which rule placed it. A durable directory that cannot be written sends the line to the scratch file with the degradation stated inside the line, and still never fails a lane on its way out
 - `MQTT_ACK_RETAIN_MS` now sets both ends of the same window — the sweep a seat runs and the expiry the broker holds — so a lane configured for ten minutes can no longer leave one-hour boards standing behind it
 - A room line a seat publishes now appears in that seat's own journal on every path that publishes one, including the notice a lead seat sends just before it renews, so a seat can answer "did I send that?" about a line it did send
 - `lane_admin.mjs` introduces itself to the broker by name (`lane-admin-<your-nick>-<random>`), so a one-shot admin request no longer arrives as an anonymous `mqttjs_…` connect and a reader can tell it apart from a running seat
@@ -41,12 +59,6 @@
 
 - `src/tools/check_changelog_headings.sh` reads the part of this record a release is still writing — the `[Unreleased]` block and the newest numbered section — and stops a deploy when those six headings come out of order, appear twice, or are printed with nothing under them; older published sections are left exactly as they were written, because the ruling that names the six says history is not re-cut
 - `preflight_renew.ts` answers one question before anyone arms a renew — would the handoff already on disk actually be admitted? — and running `bun ~/.pi/agent/extensions/tabichat/preflight_renew.ts` prints the directory it read and why, the sheet it picked, the seat's start it measured against, and the block-by-block answer, every one of those imported from the same check a renew applies rather than restated here, so the two cannot drift apart; it reads only, so it never writes or invents a handoff and never touches your broker.
-
-### Fixed
-
-- A seat that wakes from a renew now finishes the work its own handoff says is still running, instead of waiting to be told (`tabichat#51`): the wake line reads the literal `RUN IN FLIGHT` marker from the sheet it already points at, and when that marker is there the seat posts one line, continues the named run at its named step in the same turn, and lands its report — a renewal extends time, not scope. A sheet without the marker, a sheet the seat cannot read, and a seat with no handoff at all are told exactly what they were told before: post one line, then hold.
-- `docs/use.md` now says the room is a setting like the other names on the connection: there is a `MQTT_ROOM` row in the "they MUST BE CONFIGURED" table, and the quickstart says `demo` is only the example. The room your seats launch into has to be the room the broker's ACL was minted for, and the name on that side of the pair is `TABICHAT_ROOM` (tabichat#38)
-
 ## [0.1.3] - 2026-11-05
 
 ### Changed
