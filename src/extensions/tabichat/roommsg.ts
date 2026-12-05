@@ -133,6 +133,33 @@ export const expandMe = (raw: string, nick: string): string =>
   foldToOneLine(raw.split("{me}").join(nick));
 
 /**
+ * The publish-time nick stamp: the code says who spoke.
+ *
+ * Room text used to carry the sender's identity only as the writer's own prose, so a line could
+ * open with another seat's name and read as though that seat had said it. This puts the resolved
+ * nick at the front of the TEXT in the one shape `"<nick>: "`, after {me} expansion and before any
+ * "@<to> " prefix, so the true name always leads the line.
+ *
+ * Three rules, each with its cells in src/tools/test_roommsg.ts:
+ *   - the value is the session's resolved nick, the same one the payload and the topic leaf use;
+ *     there is no argument for it and no way for a caller to set or suppress it;
+ *   - a line that already begins with this seat's own stamp is left alone, so `{me}: hello`
+ *     expands once and is not stamped a second time;
+ *   - a line that begins with ANOTHER seat's stamp is stamped anyway, which keeps that name as
+ *     visible text under the true one instead of letting it stand as an identity.
+ *
+ * TEXT ONLY. `to`, `steer` and every other payload key are untouched, so routing does not move and
+ * a reader that predates this change shows the line exactly as it was written.
+ */
+export const stampNick = (text: string, nick: string): string => {
+  const own = (nick ?? "").trim();
+  // no resolved nick, or nothing to stamp: the caller's own refusals stand, and a stamp cannot fix
+  // a blank line by giving it a name.
+  if (!own || !text) return text;
+  return text.startsWith(`${own}: `) ? text : `${own}: ${text}`;
+};
+
+/**
  * Build one ROOM payload. Kept as a function (not inline in the publisher) so the publish→wire→
  * receive seam is testable without a broker: `tools/test_roommsg.ts` round-trips what this returns
  * through JSON.parse and runs the delivery decision on the result, which is the only way to prove a

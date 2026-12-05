@@ -48,6 +48,7 @@ import {
   type Ack,
   expandMe,
   foldToOneLine,
+  stampNick,
   isAck,
   inboxTally,
   legacyPresenceTopic,
@@ -114,6 +115,60 @@ check(
   "{me} in a one-line message still works",
   expandMe("{me} ready", "lane10"),
   "lane10 ready",
+);
+
+// --- the publish-time nick stamp: the code says who spoke -------------------------------
+// Each cell has its rejection half. The stamp is TEXT ONLY: the payload keys and the recipient
+// field are asserted untouched further down, in the addressing cells that follow it.
+const stamped = (raw: string, nick: string): string => stampNick(expandMe(raw, nick), nick);
+
+// (a) a plain post carries the sender's own name at the front
+check("(a) a plain post is stamped with the sender's own nick", stamped("verdict is green", "flash4"), "flash4: verdict is green");
+check("(a) NEGATIVE — no other seat's prefix is ever written in front", stamped("x", "flash4").startsWith("wren: "), false);
+
+// (b) {me} expands BEFORE the stamp, and a line that already carries it is not stamped twice
+check("(b) {me} expands first, then the stamp runs once", stamped("{me}: done", "flash4"), "flash4: done");
+check("(b) and the stamp appears exactly once in the line", stamped("{me}: done", "flash4").split("flash4: ").length - 1, 1);
+check("(b) a bare {me} line still gets its stamp", stamped("{me}", "flash4"), "flash4: flash4");
+
+// (c) a hand-typed prefix of this seat's own name is not doubled
+check("(c) a line already opening with this seat's stamp is left alone", stamped("flash4: typed by hand", "flash4"), "flash4: typed by hand");
+check("(c) NEGATIVE — the same text from a DIFFERENT seat is not left alone", stamped("flash4: typed by hand", "ergo1"), "ergo1: flash4: typed by hand");
+
+// (d) the anti-impersonation pair: another seat's stamp stays visible text under the true name
+check("(d) a line opening with another seat's name is stamped, not adopted", stamped("wren: hello", "flash4"), "flash4: wren: hello");
+check("(d) and the true name leads the line", stamped("wren: hello", "flash4").startsWith("flash4: "), true);
+check(
+  "(d) NEGATIVE — the stamp does not delete the line it was given, so the quoted name is still readable",
+  stamped("wren: hello", "flash4").includes("wren: hello"),
+  true,
+);
+check("(d) a blank line is never stamped into existence", stampNick("", "flash4"), "");
+check("(d) and a line with no resolved nick carries no stamp", stampNick("hello", ""), "hello");
+
+// (e) the recipient FIELD still decides delivery after the stamp change
+const STAMPED_TEXT = stamped("verdict for @lane11: 3 direct @lane5", "lane15");
+const stampedWire = (to: string | undefined): Record<string, unknown> =>
+  JSON.parse(JSON.stringify(roomPayload({ nick: "lane15", message: STAMPED_TEXT, id: "lane15-9-abcd12", ts: 1_000_000_000_000, ...(to ? { to } : {}) })));
+check("(e) the stamped line still carries the field the publisher was given", stampedWire("lane11").to, "lane11");
+check("(e) and routing still reads the field, not the prose", receives(recipientField(stampedWire("lane11").to as string | undefined), STAMPED_TEXT as string, "lane11"), true);
+check("(e) NEGATIVE — a seat named only in that prose still receives nothing", receives(recipientField(stampedWire("lane11").to as string | undefined), STAMPED_TEXT as string, "lane5"), false);
+check("(e) and the stamp changed no other payload key", Object.keys(stampedWire(undefined)).sort().join(","), "id,message,nick,ts");
+
+// (f) the wiring: the publish path calls the stamp at the one place {me} expands, and /say is not
+// touched — the human's own hand keeps rendering as it always did.
+const stampIndex = readFileSync(join(import.meta.dir, "..", "extensions", "tabichat", "index.ts"), "utf8");
+check("(f) the publish path stamps where {me} expands", stampIndex.includes("stampNick(expandMe(params.message, nick), nick)"), true);
+check("(f) NEGATIVE — no second stamp site was added", stampIndex.split("stampNick(").length - 1, 1);
+check("(f) the human slash command publishes unstamped text", /pi\.registerCommand\("say"[\s\S]{0,900}?publishRoom\(\{ nick, message: text,/.test(stampIndex), true);
+
+// The one shape where the stamp does not lead the visible line: an addressed post keeps its
+// "@<to> " courtesy in front of the stamped text, because that prefix is added after the stamp and
+// has always been there. Stated as a cell so the shape is a decision and not an accident.
+check(
+  "an addressed post reads <to> then the stamp, the stamp leading the message text",
+  `@${"lane11"} ${stamped("hello", "lane15")}`,
+  `@lane11 lane15: hello`,
 );
 
 // --- P2: ids, control topic, acks ------------------------------------------
