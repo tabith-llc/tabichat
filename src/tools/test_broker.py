@@ -246,6 +246,61 @@ for name in clients:
     check("%s calls a resolver" % name, "resolve_broker(" in text or "resolve_broker_url(" in text, True)
     check("%s keeps no venue default" % name, 'os.environ.get("MQTT_HOST", ' in text, False)
 
+# --- 4b. THE HUMAN TOOLS READ WHAT THE WRITERS WRITE -----------------------------------------
+# A one-shot sender that subscribes nothing cannot tell a delivered line from one the broker threw
+# away: the publish call succeeds either way, so its only honest answer is the line coming back. The
+# CLI has dual-read the room for some time (`on_connect` subscribes TOPIC and the msg/+ leaves);
+# these cells hold the manual tool to the same shape and to the same rule about what it may claim.
+_tool = open(os.path.join(SRC, "mqtt_tool.py"), encoding="utf-8").read()
+check("mqtt_tool.py subscribes the flat room topic", 'filters = [TOPIC]' in _tool, True)
+check("and the per-sender leaf family alongside it", "msg_wild(TOPIC)" in _tool and "msg/+" in _tool, True)
+check(
+    "...in ONE subscribe call, so the SUBACK codes pair with the filters one for one",
+    "client.subscribe([(f, 0) for f in filters])" in _tool, True,
+)
+check("NEGATIVE — it does not subscribe the leaves ONLY and go deaf to the flat topic", "filters = [msg_wild(TOPIC)]" in _tool, False)
+check(
+    "its success line says whether the line came back, so a routed drop is not a bare success",
+    "came back on" in _tool and "never came back" in _tool, True,
+)
+# The confirmation wording must live ONLY inside the `if seen:` block, and this is read from the
+# parse tree, not from the file: whole-file presence of the string is true of a tool that prints it
+# unconditionally on the drop path too, which is a cell that cannot fail on the thing it names.
+# Locating the guard by STRUCTURE is what makes the cell able to say "only here".
+_tool_ast = ast.parse(_tool)
+_seen_if = next(
+    (_n for _n in ast.walk(_tool_ast)
+     if isinstance(_n, ast.If) and any(isinstance(_t, ast.Name) and _t.id == "seen" for _t in ast.walk(_n.test))),
+    None,
+)
+_in_guard = {id(_n) for _n in ast.walk(_seen_if)} if _seen_if is not None else set()
+
+
+def _tool_strings_outside_guard():
+    out = []
+    for _n in ast.walk(_tool_ast):
+        if id(_n) in _in_guard:
+            continue
+        if isinstance(_n, ast.Constant) and isinstance(_n.value, str):
+            out.append(_n.value)
+    return out
+
+
+_guard_has = _seen_if is not None and any(
+    isinstance(_n, ast.Constant) and isinstance(_n.value, str) and "Write confirmed" in _n.value
+    for _n in ast.walk(_seen_if)
+)
+_outside_has = any("Write confirmed" in _s for _s in _tool_strings_outside_guard())
+check(
+    "NEGATIVE — the confirmation wording lives ONLY inside the `if seen:` block",
+    "guarded=%s,outside=%s" % (_guard_has, _outside_has),
+    "guarded=True,outside=False",
+)
+# The publish path is deliberately UNCHANGED: the flat topic stays legal for a human tool until the
+# write flip is decided, and a leg about reading must not smuggle that decision in beside it.
+check("mqtt_tool.py still publishes the flat topic it was given", "client.publish(TOPIC," in _tool, True)
+check("NEGATIVE — it does not start writing the leaf on its own", 'publish(f"chat/' in _tool, False)
+
 # THE OTHER HALF OF THE SITE-AGNOSTIC RULING, ON THE TLS SIDE: the transport module used to carry a
 # `DEFAULT_URL` pointing at one operator's box. It must not come back, in either language.
 # SUBSTRING SEARCH WOULD LIE HERE: tlsenv.py names DEFAULT_URL in the prose that explains why it is
