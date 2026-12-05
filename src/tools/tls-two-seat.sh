@@ -44,7 +44,8 @@ OWNER="${TWO_SEAT_OWNER:-tls-two-seat}"
 # `broker-fixture.sh down`. Override per run; the default is unchanged so every recorded command still
 # reads the same:  TWO_SEAT_OWNER=my-run TMPDIR=/tmp/my-scratch bash src/tools/tls-two-seat.sh up
 # THE ACL PHASE IS THE WHOLE DIFFERENCE between "the seats can chat" and "both publish into a void".
-# The shipped client writes the FLAT topic `chat/<room>` by default (`MQTT_SENDER_TOPIC` is off and
+# The shipped TypeScript extension client (the pi seats: `src/extensions/tabichat/index.ts`) writes
+# the FLAT topic `chat/<room>` by default (`MQTT_SENDER_TOPIC` is off and
 # must stay off until every reader has migrated), and the phase-2 ACL grants a nick ONLY its own leaf —
 # so under phase 2 both seats publish, the broker drops it SILENTLY at QoS0, no denial is logged, and
 # neither ever sees the other. That is exactly what `loop` proves as `FLAT topic DROPPED`.
