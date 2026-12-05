@@ -18,6 +18,11 @@ anywhere. So this tool subscribes the room the way the CLI does — the flat top
 `chat/<room>/msg/+` leaves, on one client, BEFORE it publishes — and reports the line as SENT only
 when the broker hands it back. When it does not come back inside WITNESS_S the tool says so in
 words an operator can act on, because that silence is the only signal the protocol gives.
+
+POINT A FIXTURE RUN AT ITS OWN CONFIG. The site file answers BEFORE MQTT_URL — that order is
+broker.py's, not this file's — so a loopback run that leaves TABICHAT_CONFIG alone aims this tool
+at whatever broker the site names, and the fixture's own CA then fails verification against it.
+Set TABICHAT_CONFIG to a path that does not exist and the environment answers instead.
 """
 
 import json
@@ -103,10 +108,8 @@ def main():
             payload = json.loads(msg.payload.decode("utf-8"))
         except Exception:
             return
-        # Our own line, matched on the two fields this tool writes. No id travels on the wire here,
-        # so a second sender posting the SAME text under the SAME nick inside the window would also
-        # match; that is a name collision, not a delivery claim, and the wording below is about the
-        # broker having carried SOMETHING back to us.
+        # Our own line, matched on the two fields this tool writes.
+        # shortcut: witness keys nick+text, no id on the wire, upgrade when the payload carries an id
         if payload.get("nick") == nick and payload.get("message") == message:
             seen.append(msg.topic)
 
