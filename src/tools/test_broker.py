@@ -296,10 +296,33 @@ check(
     "guarded=%s,outside=%s" % (_guard_has, _outside_has),
     "guarded=True,outside=False",
 )
-# The publish path is deliberately UNCHANGED: the flat topic stays legal for a human tool until the
-# write flip is decided, and a leg about reading must not smuggle that decision in beside it.
-check("mqtt_tool.py still publishes the flat topic it was given", "client.publish(TOPIC," in _tool, True)
-check("NEGATIVE — it does not start writing the leaf on its own", 'publish(f"chat/' in _tool, False)
+# THE WRITE FLIP (leg 2358): the publish target is the sender's OWN leaf, derived from the same
+# msg_wild() the read uses. Read from the parse tree, as the confirmation cell above is: WHICH
+# expression feeds client.publish() is a fact about the tree, and a string search for "publish" is
+# true of a tool that publishes flat. The paired negative is the flat publish itself: a mutant that
+# flips the target back to TOPIC reddens the first cell below.
+_pub_targets = [
+    _n.args[0] for _n in ast.walk(_tool_ast)
+    if isinstance(_n, ast.Call) and isinstance(_n.func, ast.Attribute) and _n.func.attr == "publish" and _n.args
+]
+_flat_writes = sum(1 for _t in _pub_targets if isinstance(_t, ast.Name) and _t.id == "TOPIC")
+_leaf_writes = sum(1 for _t in _pub_targets if isinstance(_t, ast.Name) and _t.id == "WRITE_TOPIC")
+_assigns = {
+    _t.id: _n.value for _n in ast.walk(_tool_ast) if isinstance(_n, ast.Assign)
+    for _t in _n.targets if isinstance(_t, ast.Name)
+}
+check(
+    "NEGATIVE — no publish to the flat topic remains",
+    "flat_publishes=%d" % _flat_writes,
+    "flat_publishes=0",
+)
+_wt = _assigns.get("WRITE_TOPIC")
+check(
+    "the publish target is the own-leaf derivation from msg_wild",
+    "leaf_publishes=%d,derived_from_msg_wild=%s"
+    % (_leaf_writes, _wt is not None and "id='msg_wild'" in ast.dump(_wt)),
+    "leaf_publishes=1,derived_from_msg_wild=True",
+)
 
 # THE OTHER HALF OF THE SITE-AGNOSTIC RULING, ON THE TLS SIDE: the transport module used to carry a
 # `DEFAULT_URL` pointing at one operator's box. It must not come back, in either language.
