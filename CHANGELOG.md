@@ -15,11 +15,25 @@
 
 ### Added
 
+- **Every post now says who sent it.** A message published through the extension carries the sender's nick
+  stamped at its front (`@<nick> `), so a line that arrives from a script, a lane, or a shared terminal
+  reads as its author in the room and in the log — and a name typed into a body can no longer impersonate
+  the stamp's own shape, because the stamp is applied by the sender, not the text
+  (`src/extensions/tabichat/roommsg.ts`, `stampNick`).
 - `src/extensions/tabichat-dispatch/dispatch.ts` (the module's decisions: the schedule parser, the cron match, the wall-to-UTC conversion, the job lock, the verdict, the history row, and which topic a post leaves on), `src/extensions/tabichat-dispatch/dispatch.mjs` (the ticker), `src/extensions/tabichat-dispatch/dispatch.example.cron` (the worked example), `src/extensions/tabichat-dispatch/package.json` (so `bun install --cwd` gives the module its own `mqtt`), and `src/tools/test_dispatch.ts` (182 cells, each with the case it must reject) — the settings are `TABICHAT_DISPATCH_STATE`, `TABICHAT_DISPATCH_FILE`, `TABICHAT_DISPATCH_LEDGER`, `MQTT_DISPATCH_NICK`, `DISPATCH_TICK_S`, `DISPATCH_DISPLAY_TZ`, and no one of them names a machine
 - `docs/use.md` carries a section on scheduled jobs: the columns, the two missed-fire settings, what the lock does and says, which topic the module writes and what your broker's roster has to know about it, and the plain rule that a timer's message is a reminder and the lane still does the work
 
 ### Changed
 
+- `mqtt_tool.py`, the terminal send tool, now listens while it speaks: it subscribes the room and the
+  per-sender leaves before publishing, and it calls a post confirmed **only when the broker hands your own
+  line back** — otherwise it prints what happened in words (a refused write is silent by protocol) and
+  names the ACL entry to check. A line that goes nowhere no longer reports as sent.
+- `mqtt_tool.py` writes the topic your broker actually grants: its own leaf, `chat/<room>/msg/<nick>`, the
+  way a seat does — the room's flat topic has no write grant on a phase-2 ACL, so a flat post lands nowhere,
+  and the honest line above now says so instead.
+- The post cap measures **your text again**. The sender stamp is added after the length decision, so a
+  message exactly at the cap still sends — the wire stays bounded, and `MQTT_POST_MAX` keeps its meaning.
 - `MQTT_EXIT_LOG` unset no longer means `/tmp` on every box. The transition record now follows the durable RESUME directory the seat already resolved and sits beside it as `lane-exits.log`, so a reboot does not take the only surviving evidence of a renewal with it; `/tmp/tabichat/lane-exits.log` is still the answer where nothing durable is configured, and every line carries which rule placed it. A durable directory that cannot be written sends the line to the scratch file with the degradation stated inside the line, and still never fails a lane on its way out
 
 
