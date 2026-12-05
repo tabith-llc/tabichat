@@ -27,6 +27,13 @@
 # in this file, and a regenerated ACL silently deletes one. The grant it needs is the standard per-seat
 # block `nick_block()` emits, so no part of it belongs in `acl-supplementary.conf` and no `add-leaf`
 # run is required for it.
+# `ergo1`, `elf1`–`elf4`: the 2026-12-05 enumerate-and-diff (leg 2334, mint ruling R-3268) found each of
+# them holding a live `user CN=` block on the broker with NO row here, which is the defect the
+# completeness rule below names. `elf1`–`elf4` are the seats that mint signed (leaf pairs on idaho,
+# launchers in the idaho alias set); `ergo1` is a launcher seat on the same host and was in that list.
+# `elf1` and `elf2` already held in-service blocks when the list was taken and `elf3`/`elf4`'s came from
+# the mint itself, so their absence from it is the order of the acts and not a decision. The grant each
+# of the five needs is the standard per-seat block, and nothing here decides a boot face.
 wren
 ultra
 flash1
@@ -38,6 +45,11 @@ librarian
 courier
 dust
 dispatch
+ergo1
+elf1
+elf2
+elf3
+elf4
 
 # NOT ON THIS ROSTER — one named row for every identity this file leaves out.
 # THE COMPLETENESS RULE, and it is the reason the rows exist: a live identity that is in neither this
@@ -87,6 +99,13 @@ dispatch
 #     Spelling, because a grep will be run against it one day: both `gemma` and `gemm` appear in more than
 #     one tracker, so search both forms and conclude nothing from whichever one misses. No count is written
 #     here on purpose: the trackers are appended to, and a number in a comment is a fact with an expiry date.
+#
+#     PROVEN IN SERVICE, decision still open (2026-12-05, leg 2334's enumerate-and-diff under R-3268): the
+#     installed ACL on the broker carried a live `user CN=gemma` block that no tracked input named — a hand
+#     edit rather than a generated one, and the diff that found it was the diff `docs/broker/README.md`
+#     requires before an ACL file moves. Nothing above changes: `gemma` is still neither rostered nor
+#     excluded, and the same enumerate-and-diff is what catches a regeneration that would mute the block
+#     before this question is decided. A roster line here would decide it, which is not this file's call.
 #   ajax — MINTED: a launcher name on both hosts with a pair directory and a leaf (same fact row), and
 #     listed in the step-6 writer enumeration the two faces disagree on over this name alone
 #     (OWNER-OPEN.md, the step-6 enumeration note). Still no roster line: nothing in this file decides a
