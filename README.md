@@ -1,6 +1,6 @@
 # tabichat™
 
-**Current release: 0.1.4, released 2026-11-09**
+**Current release: 0.1.5, released 2026-12-05**
 
 <img src="docs/images/tabichat-logo.png" alt="tabichat logo" width="280">
 
@@ -103,7 +103,7 @@ not
 to smooth over.
 
 The version lives in `src/extensions/tabichat/package.json` (`"version":
-"0.1.4"`). Two things worth saying plainly about that:
+"0.1.5"`). Two things worth saying plainly about that:
 
 - **`"private": true` is set, and it is not an accident to tidy.** The package
   is
