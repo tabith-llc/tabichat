@@ -115,8 +115,7 @@ export const holdBadge = (count: number): string => (count <= 0 ? "" : `${count}
  * purpose, and the provenance tag below it is the id it can cite.
  */
 export const heldHeader = (count: number): string =>
-  `[tabichat][held] ${count} mention(s) arrived while this lane was working; ` +
-  `they wait here instead of stacking in the queue`;
+  `[tabichat][held] ${count} coalesced mention(s) arrived while this lane was busy`;
 
 /** How one held mention is remembered. `body` is the exact text pi would have been handed. */
 export interface HeldMention {
