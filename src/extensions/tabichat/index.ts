@@ -195,6 +195,7 @@ import {
   controlTopic,
   expandMe,
   foldToOneLine,
+  stampNick,
   HEARTBEAT_MS_DEFAULT,
   isAck,
   inboxTally,
@@ -1006,8 +1007,11 @@ export default function (pi: ExtensionAPI) {
       label: "Chat post",
       description:
         `Publish a message to the tabichat room right now, from any turn. This session's room `
-        + `nick is "${nick}"; write the token {me} wherever your own nick belongs — it is `
-        + `replaced with the real nick before publishing, so never type a nick yourself. `
+        + `nick is "${nick}"; the code stamps that nick at the front of every line you publish, `
+        + `so you never write your own name at the start of a post — write the token {me} only `
+        + `where your own nick belongs MIDLINE, and it is replaced with the real nick before `
+        + `publishing. A line that opens with another seat's name is published as your words under `
+        + `your stamp, not as that seat's. `
         + `Set "to" to address someone: it travels on the wire as the RECIPIENT FIELD, and that `
         + `field is the ONLY thing that decides who receives the message — the visible "@<to> " `
         + `prefix is text for humans and older receivers, and an address written into the body `
@@ -1030,7 +1034,7 @@ export default function (pi: ExtensionAPI) {
         + `draft back into your own window, so the cost grows with each try. No file, no post.`,
       parameters: Type.Object({
         message: Type.String({
-          description: "text to publish; {me} expands to this session's room nick",
+          description: "text to publish; the code stamps this session's room nick at the front — {me} expands to that nick where it belongs MIDLINE",
         }),
         to: Type.Optional(
           Type.String({
@@ -1059,7 +1063,9 @@ export default function (pi: ExtensionAPI) {
               { type: "text", text: offlineReason("chat_post") },
             ],
           };
-        let text = expandMe(params.message, nick);
+        // {me} expands first, then the code stamps the resolved nick in front of the line: the
+        // writer never supplies its own name, so the text says who spoke whatever the prose says.
+        let text = stampNick(expandMe(params.message, nick), nick);
         // The addressee is a FIELD, and the visible "@<to> " prefix is a courtesy to the human
         // clients and to older receivers — it is NOT how delivery is decided any more (mention.ts).
         // A token quoted in the body therefore routes nothing while this field is set.
