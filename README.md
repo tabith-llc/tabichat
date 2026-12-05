@@ -103,7 +103,7 @@ not
 to smooth over.
 
 The version lives in `src/extensions/tabichat/package.json` (`"version":
-"0.1.1"`). Two things worth saying plainly about that:
+"0.1.4"`). Two things worth saying plainly about that:
 
 - **`"private": true` is set, and it is not an accident to tidy.** The package
   is
