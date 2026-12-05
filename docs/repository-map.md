@@ -34,9 +34,11 @@ A pointer is not a citation until it says what it is a pointer *of*. Four lines 
   guess which line held it. Short shas widen the gap: `git rev-parse --short` prints as few digits as
   *your* repository needs to be unambiguous, which is not what the next reader's repository will need.
 - **Say which side of the cut the claim is on.** *ancestor of tag `0.1.1`* means shipped; *on `dev`*
-  means unreleased. `main` and `dev` in this repository do not share history, so ancestry against `main`
-  says nothing about what a reader on `dev` can reach — and a commit can sit on many `feature/*` refs
-  while being on no release line at all.
+  means unreleased. Measure the two faces before you reason from one: `git merge-base origin/main
+  origin/dev` prints `main`'s own tip here, so `main` trails `dev`, and ancestry against `main` says
+  only that a commit shipped in an older cut — never what `dev` carries since. A repository can equally
+  carry a `main` that shares no history at all, a tree snapshot of a cut, which is why the measurement
+  comes first. And a commit can sit on many `feature/*` refs while being on no release line at all.
 - **Re-derive a tag name before using it as an address:** `git rev-parse '0.1.1'^{commit}`. A
   `git ls-remote` line prints the **tag object** (`0.1.1` → `d2b54a9`), which is not the commit anyone
   means (`874187e`). Both published faces hand out the SAME tag object and the same peeled commit here —
