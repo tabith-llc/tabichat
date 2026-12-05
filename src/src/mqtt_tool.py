@@ -16,7 +16,9 @@ WHAT IT SAYS ABOUT DELIVERY, and why it is not a bare "Sent". A publish this bro
 not an error: the call succeeds, `wait_for_publish` returns, the exit code is 0 and nothing appears
 anywhere. So this tool subscribes the room the way the CLI does — the flat topic AND the
 `chat/<room>/msg/+` leaves, on one client, BEFORE it publishes — and reports the line as SENT only
-when the broker hands it back. When it does not come back inside WITNESS_S the tool says so in
+when the broker hands it back. THE WRITE IS ON THE SENDER'S OWN LEAF `chat/<room>/msg/<nick>` (the
+leaf model every seat cold-boots with); the READ stays dual, flat and leaves, so the tool still
+hears the room it writes into. When it does not come back inside WITNESS_S the tool says so in
 words an operator can act on, because that silence is the only signal the protocol gives.
 
 POINT A FIXTURE RUN AT ITS OWN CONFIG. The site file answers BEFORE MQTT_URL — that order is
@@ -102,6 +104,11 @@ def main():
     seen = []      # topics our own line came back on — the only proof this protocol gives
     subs = []      # (filter, SUBACK code) pairs, so the subscribe set is a fact and not a claim
     filters = [TOPIC] + ([msg_wild(TOPIC)] if msg_wild(TOPIC) else [])
+    # WRITE FLIP: the write leaves on the sender's OWN leaf, derived from the same msg_wild() the
+    # read uses, so writer and reader can never disagree about the room. A topic with no leaf family
+    # (not `chat/<room>`) keeps its flat write: there is no leaf to write. The READ stays dual either
+    # way — dual-read, single-write.
+    WRITE_TOPIC = msg_wild(TOPIC).replace("/+", "/%s" % nick) or TOPIC
 
     def on_message(_client, _userdata, msg):
         try:
@@ -137,14 +144,14 @@ def main():
         # both naming chat/<room>, and the leaf filter never named at all.
         client.subscribe([(f, 0) for f in filters])
         client.loop_start()
-        info = client.publish(TOPIC, json.dumps({"nick": nick, "message": message}))
+        info = client.publish(WRITE_TOPIC, json.dumps({"nick": nick, "message": message}))
         info.wait_for_publish(timeout=5)
         deadline = time.time() + WITNESS_S
         while not seen and time.time() < deadline:
             time.sleep(0.05)
         client.loop_stop()
         base = (
-            f"Sent as {nick} to {TOPIC} (broker {PLAN['host']}:{PLAN['port']}, from {BROKER_SOURCE}, "
+            f"Sent as {nick} to {WRITE_TOPIC} (broker {PLAN['host']}:{PLAN['port']}, from {BROKER_SOURCE}, "
             f"transport={'TLS' if PLAN['tls'] else 'plaintext'})."
         )
         # The subscribe set is printed, not asserted: a reader that cannot see what was subscribed
@@ -156,11 +163,11 @@ def main():
             return 0
         print(base, flush=True)
         print(
-            f"mqtt_tool: READ-ONLY — your line went out on {TOPIC} and never came back on {TOPIC}"
+            f"mqtt_tool: READ-ONLY — your line went out on {WRITE_TOPIC} and never came back on {TOPIC}"
             + (f" or {msg_wild(TOPIC)}" if msg_wild(TOPIC) else "")
             + f" within {WITNESS_S:g}s, and a refused write is silent by protocol (rc 0, no error). "
             + f"What to check: an ACL entry for this nick on this broker — `user CN={nick}` granting "
-            + f"`topic readwrite {TOPIC}`.",
+            + f"`topic readwrite {WRITE_TOPIC}`.",
             file=sys.stderr,
         )
         return 0
