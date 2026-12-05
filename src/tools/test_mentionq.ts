@@ -202,7 +202,7 @@ check("cap is generous but finite", HOLD_MAX, 20);
   ]);
   check("count decrements to zero", after.length, 0);
   check("badge clears at zero", holdBadge(after.length), "");
-  check("header names the batch the lane is about to read", heldHeader(deliver.length), "[tabichat][held] 6 mention(s) arrived while this lane was working; they wait here instead of stacking in the queue");
+  check("header names the batch the lane is about to read", heldHeader(deliver.length), "[tabichat][held] 6 coalesced mention(s) arrived while this lane was busy");
 
   // and with the lane now idle, the next mention must NOT be held
   check(
@@ -255,8 +255,8 @@ says("badge: the footer is the count and nothing else", holdBadge(2), "2 mention
 check("badge: the pointer text is GONE from the footer", holdBadge(2).includes("chat_read"), false);
 check("badge: the subsystem tag is GONE from the footer", holdBadge(2).startsWith("[tabichat]"), false);
 check("badge key is the declared slot (renamed to sit behind the mushroom)", HOLD_BADGE_KEY, "queue");
-says("held header says why the line is late", heldHeader(3), "arrived while this lane was working");
-says("held header says where the rest are", heldHeader(3), "instead of stacking in the queue");
+says("held header says why the line is late", heldHeader(3), "arrived while this lane was busy");
+never("held header drops the retired mechanism clause", heldHeader(3), "instead of stacking in the queue");
 never("held header never claims the lane already saw it", heldHeader(3), "you already read");
 
 // --- THE COALESCED FLUSH ----------------------------------------------------
@@ -281,6 +281,9 @@ never("held header never claims the lane already saw it", heldHeader(3), "you al
   );
   check("one batch means one header line", text.split("[tabichat][held]").length - 1, 1);
   check("every line keeps its own provenance body", text.split("@worker").length - 1, 3);
+  // PAIRED NEGATIVE (root §2): the header exists because coalesced mentions must be visible —
+  // deleting heldHeader reddens this cell and the exact pin above.
+  check("the delivered batch opens with the held marker and its count", text.startsWith("[tabichat][held] 3 "), true);
 }
 
 // cell 7 — the header counts the lines IN THE MESSAGE, not the size of the drained group (negative
@@ -289,8 +292,8 @@ never("held header never claims the lane already saw it", heldHeader(3), "you al
   const many = Array.from({ length: 7 }, (_, i) => line(`m-${i + 1}`));
   const { send, rehold } = planHeldFlush(many);
   const text = flushText(send);
-  says("the header counts what this message carries (5)", text, "5 mention(s) arrived");
-  never("the header does not report the drained group (7)", text, "7 mention(s) arrived");
+  says("the header counts what this message carries (5)", text, "5 coalesced mention(s) arrived");
+  never("the header does not report the drained group (7)", text, "7 coalesced mention(s) arrived");
   check("the rest is re-held, not dropped", rehold.map((h) => h.id), ["m-6", "m-7"]);
 }
 

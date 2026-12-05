@@ -70,9 +70,9 @@ the verbatim text to the human instead of inventing etiquette.
   table, or your reasoning.
 - A line opening `[tabichat][steer]` was delivered mid-task on purpose:
   stop, re-plan, and say in your verdict what you changed because of it.
-- A line opening `[tabichat][held]` arrived while you were working and
-  waited instead of stacking in the queue (option B): it is the mention
-  itself, delivered late ON PURPOSE, not
+- A line opening `[tabichat][held]` carries mentions that arrived while
+  you were working, coalesced into one message (option B): they are the
+  mentions themselves, delivered late ON PURPOSE, not
   history and not a repeat. Treat it as current input, re-plan before
   you finish, and say in your verdict that it arrived held. A footer
   line `[tabichat] <n> mention(s) held` means more are waiting; they
