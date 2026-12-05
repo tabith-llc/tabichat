@@ -158,7 +158,7 @@ fi
 
 say "POSITIVE CONTROL — THE PREDICATE CAN RETURN NON-ZERO (a coverage cell that cannot fail is decoration)"
 SCR=$(mktemp -d "${TMPDIR:-/tmp}/gate-coverage-XXXXXX") || { printf 'FAIL  no scratch dir — the control cannot run, and a skipped control is not a pass\n' >&2; exit 1; }
-trap 'rm -rf "$SCR"' EXIT INT TERM
+trap 'rm -rf "$SCR"' EXIT; trap 'rm -rf "$SCR"; exit 143' INT TERM
 mkdir -p "$SCR/tree/$TOOLS_REL"
 cp "$REPO/$DEP_REL" "$SCR/tree/$DEP_REL"
 for f in $(listing_of "$REPO"); do printf '' > "$SCR/tree/$TOOLS_REL/$f"; done

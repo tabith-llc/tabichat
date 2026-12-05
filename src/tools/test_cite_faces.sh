@@ -39,7 +39,7 @@ contains() { case "$1" in *"$2"*) ok "$3";; *) bad "$3" "output lacks '$2'";; es
 lacks()    { case "$1" in *"$2"*) bad "$3" "output CONTAINS '$2'";; *) ok "$3";; esac; }
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cite-faces.XXXXXX") || { printf 'cite-faces: no tmpdir\n' >&2; exit 1; }
-trap 'rm -rf "$TMP"' EXIT INT TERM
+trap 'rm -rf "$TMP"' EXIT; trap 'rm -rf "$TMP"; exit 143' INT TERM
 
 SCR="$TMP/face"
 mkdir -p "$SCR"

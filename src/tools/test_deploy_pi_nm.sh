@@ -63,7 +63,7 @@ pin() { # $1 = expected count, $2 = what it proves, $3 = the fragment (never a w
 
 SCR=$(mktemp -d "${TMPDIR:-/tmp}/deploy-pi-nm-XXXXXX") || { printf 'no scratch dir\n' >&2; exit 1; }
 cleanup() { [ -n "${KEEP_SCR:-}" ] || rm -rf "$SCR"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'cleanup; exit 143' INT TERM
 BUN="${BUN:-$(command -v bun || true)}"
 ARM="${ARM:-tabichat}"          # which EXT arm the next fire() deploys; the tabichat arm is the one that carries the three externals
 

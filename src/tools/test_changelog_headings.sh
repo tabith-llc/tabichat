@@ -44,7 +44,7 @@ sh -n "$CHK" 2>/dev/null && ok "the check parses under sh, which is what the gat
                          || bad "the check parses under sh" "syntax error"
 
 SCR=$(mktemp -d "${TMPDIR:-/tmp}/chg-headings-XXXXXX") || { printf 'FAIL  no scratch dir — the controls cannot run, and a skipped control is not a pass\n' >&2; exit 1; }
-trap 'rm -rf "$SCR"' EXIT INT TERM
+trap 'rm -rf "$SCR"' EXIT; trap 'rm -rf "$SCR"; exit 143' INT TERM
 
 # one record: [Unreleased] carries the six in the ruling's order, then the newest cut, then published history
 printf '# Changelog\n\n## [Unreleased]\n\n### New features\n\n- One entry\n\n### Added\n\n- One entry\n\n## [9.9.9] - 2026-01-01\n\n### Changed\n\n- One entry\n\n### Fixed\n\n- One entry\n\n## [8.8.8] - 2025-12-12\n\n### Changed\n\n- One entry\n' > "$SCR/good.md"
