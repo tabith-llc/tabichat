@@ -540,7 +540,13 @@ the
 broker authenticates no one, so `by` is self-asserted (see the note under
 **Renewing a seat** about the same limit on admin requests).
 
-### Scheduled jobs from `dispatch`: a timer posts a reminder, and a lane does the work
+### Scheduled jobs — off by default
+
+The dispatcher is **configured off**. Nothing in tabichat starts a timer, a nick or a fire until you point it at a
+schedule file and start it yourself: no crontab line is written for you, no file is read unless you name one, and
+the extension never loads this module on its own. Turning it on is two steps — create the schedule file, then run
+the ticker — and both are in [docs/dispatch.md](dispatch.md). A schedule line you have not written is a job that
+cannot fire, and a job whose watcher is not in this release (an `intake` line) is read and held, never fired.
 
 `src/extensions/tabichat-dispatch/dispatch.mjs` is a crontab that speaks your
 room — an add-on module beside the extension, installed the way `fs-gate` is, and

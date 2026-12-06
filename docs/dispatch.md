@@ -4,6 +4,9 @@
 
 ## Scheduled jobs
 
+**Default state:** off. The module ships as an add-on beside the extension; it ticks only while you run it, and it
+reads only the file you point `TABICHAT_DISPATCH_FILE` at. See "Turning it on" below.
+
 `src/extensions/tabichat-dispatch/` is an add-on module beside the main
 extension. It reads a schedule file you write, works out what each job is due
 for, and at each due moment posts a line into the room, addressed to the lane
