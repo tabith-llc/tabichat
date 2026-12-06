@@ -80,11 +80,29 @@ the importer, and verifies with `cmp` (`--dry-run` first; see
 `src/tools/deploy-tabichat.sh` header for the runbook rules). Optional
 siblings in `src/extensions/`: `fs-gate` (directory-access gate),
 `tabichat-lead-model` (virtual-model routing; `<ROLE>_THINKING` sets a role's thinking
-level), and `tabichat-dispatch` (the `dispatch` scheduler — an add-on module you run,
-not one pi loads, so it needs the same `bun install --cwd` step for its own `mqtt`)
-— same copy-in pattern.
+level), and `tabichat-dispatch` (the `dispatch` scheduler — an add-on
+module you run, not one pi loads; §4 below covers it) — same copy-in pattern.
 
-## 4. The human room client (one machine is enough)
+## 4. The dispatch scheduler (an add-on you run)
+
+**Off until you run it** — nothing ticks or fires until you start the process yourself. From a
+clone of this repo:
+
+```bash
+bun install --cwd src/extensions/tabichat-dispatch          # its own `mqtt` dependency, beside it
+bun src/extensions/tabichat-dispatch/dispatch.mjs --check   # the authoring gate — no broker, no network
+```
+
+`--check` validates your schedule file and prints every job's next fire in UTC; run it first after
+you write or edit a line. To start the ticker, run
+`bun src/extensions/tabichat-dispatch/dispatch.mjs` (a foreground process; it refuses without a
+broker). To stop it, stop that process (`Ctrl-C` where you ran it). The settings table, the
+schedule-file format, the full workflow, and what an `intake` line does on this face are in
+[`docs/dispatch.md`](docs/dispatch.md) — that page carries the detail; this section only gets you
+installed and checked. When you deploy it beside the extension instead of running it from the
+clone, follow §3's copy-in pattern: the module reads the room's addressing code from beside it.
+
+## 5. The human room client (one machine is enough)
 
 Needs Python 3.12+ and uv:
 
@@ -100,7 +118,7 @@ harnesses for it are `tools/test_tabichat_cli.py` and
 `tools/pty_tabichat_probe.py` (the second drives a real pty and checks that the
 screen actually scrolls).
 
-## 5. First run
+## 6. First run
 
 One terminal per agent — `MQTT_NICK` must be unique per participant:
 

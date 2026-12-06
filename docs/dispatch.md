@@ -61,6 +61,27 @@ The broker address is the one thing that is not optional: it comes from the site
 config's `mqttUrl` or from `MQTT_URL`, and with neither the module refuses to
 start, like every other entry point. There is no shipped default address.
 
+### The identity it takes on the room
+
+The module speaks as a seat, and the room treats it like one: the nick is
+`dispatch` by default (`MQTT_DISPATCH_NICK`), checked at start — an identity
+that would sanitise to a different string is a refusal at start, never a
+rewrite at publish. It holds a retained presence beat, and its last-will says
+offline, so if the process dies the broker posts its offline line unasked;
+before a fire it reads the room's presence records to decide whether its
+addressee is there; and its posts answer to the same length cap as any other
+sender. The fuller account is in [use.md](use.md), under **Scheduled jobs**.
+
+On a broker that authenticates, the nick needs its grants like any other seat:
+[`docs/broker/README.md`](broker/README.md) is the runbook — one client
+certificate per nick, minted by `mint-tabichat-pki.sh`, with the nick on the
+roster the generator reads, and `dispatch` is a name like any other there. The
+TLS material the module reads is the main extension's own surface
+(`MQTT_TLS_CAFILE`, `MQTT_TLS_CERTFILE`, `MQTT_TLS_KEYFILE` and friends —
+`README.md` documents the table). Whatever launches the process carries the
+nick in its own line and in its env: the identity and the grant are one
+string, and a seat whose two disagree posts fine and attributes nothing.
+
 ## The schedule file
 
 One job per line. Blank lines and lines starting with `#` are skipped. The
@@ -76,9 +97,14 @@ min hour dom mon dow  type  [missed]  to   <options>  text
   name — an out-of-range value, a reversed range, a zero step — is a refusal,
   not a guess.
 - **type** — `cron` or `intake`. A `cron` job fires on its schedule. An `intake`
-  job is **parsed and held**: the file-watcher that would act on one is not
-  shipped yet, so the entry is read, kept, and recorded with a reason that says
-  so — never dropped, never fired.
+  job is **parsed and held**: the file-watcher that would act on one is not in
+  this release, so the entry is read, kept, and recorded with a reason that says
+  so — never dropped, never fired. In the ledger its due moment writes
+  `outcome: "held"` with the reason "the intake watcher is not shipped — this
+  entry is read and held, not dropped", and the room gets one announcement for
+  the slot: `DISPATCH_WATCHER_ABSENT — job <id>: …`. The watcher ships on a
+  later owner word; until then an `intake` line is safe to write — it stays
+  held — and this page says what changes when it arrives.
 - **missed** (optional) — `asap` or `skip`: what happens to a slot the box
   slept through, chosen per job. `asap` delivers it late and says how late;
   `skip` waits for the next fire and announces the skip. Write nothing and you
@@ -156,7 +182,9 @@ The options:
    the keys `utc`, `job`, `slot`, `outcome`, `reason`, `msgId`, `to`, `present`.
    The outcomes you will see: `fired` and `late` (the module took the slot and
    wrote the line; `late` says how late), `held` and `dropped` (a fire that
-   lost the lock), `skipped` (a missed slot the job said to skip), then `sent`
+   lost the lock — an `intake` job's `held` row is the watcher-absent record
+   described under **type** above), `skipped` (a missed slot the job said to
+   skip), then `sent`
    — the broker answered the write, which goes out at QoS 1 and is waited for
    — or `failed` with the cause, and `acked` when the addressee's receipt is
    seen.
