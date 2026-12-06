@@ -104,7 +104,7 @@ min hour dom mon dow  type  [missed]  to   <options>  text
   entry is read and held, not dropped", and the room gets one announcement for
   the slot: `DISPATCH_WATCHER_ABSENT — job <id>: …`. The watcher ships on a
   later owner word; until then an `intake` line is safe to write — it stays
-  held — and this page says what changes when it arrives.
+  held.
 - **missed** (optional) — `asap` or `skip`: what happens to a slot the box
   slept through, chosen per job. `asap` delivers it late and says how late;
   `skip` waits for the next fire and announces the skip. Write nothing and you
