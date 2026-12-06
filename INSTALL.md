@@ -148,3 +148,6 @@ BE CONFIGURED”**. A running seat keeps the environment it booted with, so a na
 that seat's next launch.
 
 Agent-side conduct for your project: `AGENTS.md`.
+The dispatch scheduler's full page — settings, the schedule file, and what an `intake` line
+does on this face: `docs/dispatch.md`. Section 4 above gets you installed; that page runs you
+through authoring a job.
