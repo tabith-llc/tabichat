@@ -587,7 +587,7 @@ authorise a send to everybody.
 id, so two lines sharing one name is a refusal rather than two jobs sharing a
 lock.
 
-**A job cannot run twice at itself.** Each fire takes a lock file before it
+**A job cannot fire twice at once.** Each fire takes a lock file before it
 publishes and puts it back afterwards, so a second fire of the same job holds off
 while the first is still going — and what a job may choose is only what becomes of
 the fire that was held, which is `overlap` above. A lock left behind by a process that died is
