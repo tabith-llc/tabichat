@@ -16,10 +16,11 @@ compares them:
   * the README top line   -- the first non-blank line after the H1 title;
   * the site claim        -- a version token sitting beside a claim word in the page's visible text.
 
-The date face is UTC. This box runs local time and the tags, the ledger and the room run UTC, so a
-date written off the workstation clock can be a day off; dates are compared against the tag that
-carries the version, read as an offset-aware timestamp and converted, and a naive timestamp is
-refused rather than assumed.
+The date face is the US/Mountain (America/Denver) calendar day — owner ruling R-3288: the release
+record's basis is the Mountain day, not the box-clock UTC day, so a tag cut late Saturday Mountain
+time reads as Saturday however far the UTC clock has rolled. The date is read off the tag that
+carries the version, as an offset-aware timestamp converted to that named zone; a naive timestamp
+is refused rather than assumed.
 
 Two faces, stated because they disagree and only one of them is the rule's denominator:
 
@@ -50,6 +51,7 @@ import subprocess  # nosec B404 — reading a tag's timestamp is the same seam a
 import sys
 import tempfile
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SITE_SOURCE_ENV = "TABICHAT_SITE_SOURCE"
@@ -199,20 +201,39 @@ def release_fixtures():
     del FIXTURES[:]
 
 
-def utc_date(iso):
-    """One offset-aware timestamp, rendered as its UTC calendar date.
+# The release record's named day basis (owner ruling R-3288): a constant, never a guess at the
+# reader's box, so the day a tag landed is the same on every clock that runs this gate.
+DENVER = ZoneInfo("America/Denver")
 
-    The conversion is the clock rule entire. A timestamp with no offset is somebody's wall clock and
-    is refused: guessing here would silently adopt whatever timezone reads the file.
+
+def day_in(iso, zone):
+    """One offset-aware timestamp, rendered as its calendar day in the zone the caller NAMES.
+
+    The conversion is the clock rule entire: the zone is a parameter, never inferred from whoever
+    reads the file. A timestamp with no offset is somebody's wall clock and is refused: guessing
+    here would silently adopt whatever timezone reads the file.
     """
     moment = datetime.fromisoformat(iso)
     if moment.tzinfo is None:
         raise ValueError(f"{iso!r} carries no offset; a date face has to say which clock it read")
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d")
+    return moment.astimezone(zone).strftime("%Y-%m-%d")
 
 
-def release_date_utc(version, root=REPO):
-    """The UTC date of the tag naming this version, or None while nothing is tagged.
+def utc_date(iso):
+    """The UTC calendar day of one offset-aware timestamp — the basis R-3288 replaced, kept so the
+    matrix carries the old face beside the new one rather than forgetting it."""
+    return day_in(iso, timezone.utc)
+
+
+def denver_date(iso):
+    """The US/Mountain (America/Denver) calendar day of one offset-aware timestamp — the release
+    record's day basis, owner ruling R-3288."""
+    return day_in(iso, DENVER)
+
+
+def release_date_denver(version, root=REPO):
+    """The US/Mountain calendar day of the tag naming this version, or None while nothing is tagged
+    (owner ruling R-3288).
 
     tabichat tags carry no `v` prefix (`0.1.3`); the prefixed spelling is tried too so the reader
     does not have to know which way a future release was tagged.
@@ -220,7 +241,7 @@ def release_date_utc(version, root=REPO):
     for name in (version, f"v{version}"):
         iso = git("-C", root, "log", "-1", "--format=%cI", name)
         if iso:
-            return utc_date(iso)
+            return denver_date(iso)
     return None
 
 
@@ -318,8 +339,8 @@ def readme_problems(declared, line, release_date):
         problems.append(f"README top line carries no release date: {line!r}")
     elif release_date is not None and date != release_date:
         problems.append(
-            f"README top line dates {date!r} but the tag for {declared} is {release_date!r} in UTC "
-            "— dates are compared in UTC only"
+            f"README top line dates {date!r} but the tag for {declared} is {release_date!r} in "
+            "US/Mountain (America/Denver) — dates are compared on the R-3288 calendar day"
         )
     return problems
 
@@ -338,7 +359,8 @@ def site_problems(declared, claims, release_date, readme_date=None):
             problems.append(f"site claim carries no release date: {shown!r}")
         elif release_date is not None and date != release_date:
             problems.append(
-                f"site claim dates {date!r} but the tag for {declared} is {release_date!r} in UTC: {shown!r}"
+                f"site claim dates {date!r} but the tag for {declared} is {release_date!r} in "
+                f"US/Mountain (America/Denver): {shown!r}"
             )
         elif readme_date is not None and date != readme_date:
             problems.append(f"site claim dates {date!r} where the README says {readme_date!r}: {shown!r}")
@@ -346,6 +368,7 @@ def site_problems(declared, claims, release_date, readme_date=None):
 
 
 # --------------------------------------------------------------------------- the truth table
+# Date basis: the US/Mountain (America/Denver) calendar day, owner ruling R-3288.
 
 DECLARED = "0.1.3"
 TAG_UTC = "2026-11-17"
@@ -361,7 +384,8 @@ refuses("a README with no version in its top line is refused",
 refuses("a README with no date is refused", readme_problems(DECLARED, "Current release: 0.1.3", TAG_UTC),
         "no release date")
 refuses("a README date read off the local clock is refused",
-        readme_problems(DECLARED, "Current release: 0.1.3, released 2026-11-16", "2026-11-17"), "in UTC")
+        readme_problems(DECLARED, "Current release: 0.1.3, released 2026-11-16", "2026-11-17"),
+        "US/Mountain (America/Denver)")
 refuses("a site that states no version is refused", site_problems(DECLARED, [], TAG_UTC), "no version claim")
 refuses("a site naming another version is refused",
         site_problems(DECLARED, ["Version 0.1.2 released 2026-11-17"], TAG_UTC), "0.1.2")
@@ -461,14 +485,40 @@ check("and a tag name decorated with a build is not a release record",
       declared_version(tag_fixture(["2.0+build2"])), None)
 release_fixtures()
 
+# --------------------------------------------------------------------------- the owner's day basis (R-3288)
+# The 0.1.5 tag was cut 2026-12-06T05:02:08Z: UTC Sunday, Saturday 22:02 in Denver. R-3288 sets the
+# release record's day basis at the Mountain calendar day, so these cells carry the ruling: the day
+# is derived in the named zone, the boundary minute is on the right side of it, and a genuinely
+# Denver-Sunday tag still fails — with the refusal naming the Denver date it derived.
+
+REL = "0.1.5"
+DENVER_SAT = "2026-12-05"
+CUT_TAG = "2026-12-06T05:02:08+00:00"   # the 0.1.5 cut itself: UTC Sunday, Denver Saturday 22:02
+EVE_TAG = "2026-12-06T06:59:00+00:00"   # Denver Saturday 23:59 — the minute before the boundary
+SUN_TAG = "2026-12-06T08:00:00+00:00"   # Denver Sunday 01:00 — a genuine Sunday release
+
+check("the tag day is derived in the named zone, not the box clock",
+      denver_date(CUT_TAG), DENVER_SAT)
+accepts("the 0.1.5 face is green: the README's Denver Saturday against the UTC-Sunday cut",
+        readme_problems(REL, f"Current release: {REL}, released {DENVER_SAT}", denver_date(CUT_TAG)))
+check("the minute before the zone boundary is still the Denver Saturday",
+      denver_date(EVE_TAG), DENVER_SAT)
+accepts("and the boundary-eve tag is green against the same README line",
+        readme_problems(REL, f"Current release: {REL}, released {DENVER_SAT}", denver_date(EVE_TAG)))
+refuses("a tag that is genuinely Denver-Sunday is refused, and the refusal names the Denver date it derived",
+        readme_problems(REL, f"Current release: {REL}, released {DENVER_SAT}", denver_date(SUN_TAG)),
+        "'2026-12-06'")
+check("and the old UTC face still rolls that same tag into its Sunday, kept as the contrast",
+      utc_date(SUN_TAG), "2026-12-06")
+
 # --------------------------------------------------------------------------- the real faces
 
 print("\n-- the real tree --")
 real_declared = declared_version()
 real_plate = plate_version()
 real_line = top_line(open(os.path.join(REPO, README), encoding="utf-8").read())
-real_date = release_date_utc(real_declared) if real_declared else None
-print(f"declared={real_declared!r} (newest tag) plate={real_plate!r} readme_top_line={real_line!r} tag_utc_date={real_date!r}")
+real_date = release_date_denver(real_declared) if real_declared else None
+print(f"declared={real_declared!r} (newest tag) plate={real_plate!r} readme_top_line={real_line!r} tag_denver_date={real_date!r}")
 if real_declared is None:
     FAILED.append("the release face")
     print("FAIL  FACE: this repository carries no release tag, so there is no current version to state")
