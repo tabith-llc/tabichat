@@ -78,6 +78,7 @@ pointer and one line of orientation, never a copy.
 | [docs/contributing.md](docs/contributing.md) | gates, deploys, and the licence preamble every source file carries |
 | [docs/tls-operations.md](docs/tls-operations.md) | turning mTLS on: the ordering and the failure modes |
 | [docs/broker/README.md](docs/broker/README.md) | broker accounts and ACLs |
+| [docs/dispatch.md](docs/dispatch.md) | scheduled jobs: the room's own crontab — setup, the schedule file, and how an `intake` line behaves on this face (read and held, not fired); off until you run it |
 | [AGENTS.md](AGENTS.md) | writing the chat-conduct block into your own project's AGENTS.md |
 | [.agents/skills/](.agents/skills/) | the four skills a running seat loads on demand: room conduct, the lane-control channel, the handoff at a context floor, and a lead refresh |
 
