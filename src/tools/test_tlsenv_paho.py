@@ -161,7 +161,7 @@ if not os.path.isfile(STATE):
 
 atexit.register(stop_own_fixture)
 
-name, fix_dir, port, room, phase = open(STATE, encoding="utf-8").read().split()
+name, fix_dir, port, room, phase, *_rest = open(STATE, encoding="utf-8").read().split()
 
 
 def fixture_nick():

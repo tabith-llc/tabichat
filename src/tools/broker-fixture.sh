@@ -246,7 +246,9 @@ start() {
     exit 1
   fi
 
-  printf '%s\n' "$NAME $FIX $PORT $ROOM $PHASE" > "$STATE"
+  # SIX tokens: the image is recorded because `down` must compare the container against the image
+  # THIS run started, not against whatever the teardown's environment happens to name.
+  printf '%s\n' "$NAME $FIX $PORT $ROOM $PHASE $IMAGE" > "$STATE"
   FIX_RECORDED=1
   log "up: name=$NAME port=$PORT room=$ROOM acl=$PHASE dir=$FIX"
   echo "FIXTURE_NAME=$NAME"
@@ -258,7 +260,11 @@ start() {
 
 stop() {
   [ -f "$STATE" ] || { log "no fixture recorded for owner=$OWNER (at $STATE) — nothing stopped"; exit 0; }
-  read -r NAME FIX PORT ROOM PHASE < "$STATE"
+  read -r NAME FIX PORT ROOM PHASE IMG < "$STATE"
+  # A five-token record predates the image field. Its only comparison was against the
+  # environment-derived image, so an empty recorded image falls back to exactly that — the
+  # pre-fix behavior, kept so an old record resolves instead of crashing the teardown.
+  REC_IMAGE="${IMG:-$IMAGE}"
   # IDENTIFY BEFORE YOU SIGNAL, the serve-pidfile law applied to a container: the name must be a
   # fixture this script makes, and the image must be the fixture image. A record that names anything
   # else is refused with the record AND the process left alone — a stale or tampered file must not
@@ -269,8 +275,8 @@ stop() {
   esac
   if docker inspect "$NAME" >/dev/null 2>&1; then
     IMG="$(docker inspect -f '{{.Config.Image}}' "$NAME" 2>/dev/null)"
-    if [ -n "$IMG" ] && [ "$IMG" != "$IMAGE" ]; then
-      log "REFUSING to stop '$NAME' — image '$IMG' is not the fixture image '$IMAGE'; record left in place"
+    if [ -n "$IMG" ] && [ "$IMG" != "$REC_IMAGE" ]; then
+      log "REFUSING to stop '$NAME' — image '$IMG' is not the recorded image '$REC_IMAGE'; record left in place — re-run with the same TABICHAT_FIXTURE_IMAGE, or stop it by hand"
       exit 1
     fi
   fi
