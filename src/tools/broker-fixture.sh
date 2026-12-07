@@ -120,6 +120,20 @@ start() {
     rm -f "$STATE"
   fi
 
+  # Every exit between here and a RECORDED success destroys the tree: a tree holding a CA and a
+  # server key left on disk reads as live material to the next seat. On recorded success the tree
+  # stays — `down` destroys it, keyed to the STATE record. The prefix guard is the same one `stop`
+  # uses, so the cleanup can only reach a directory this very mktemp made.
+  FIX=""
+  FIX_RECORDED=0
+  cleanup_tree() {
+    if [ "$FIX_RECORDED" != "1" ]; then
+      case "$FIX" in
+        */tabichat-fixture-*) rm -rf "$FIX" ;;
+      esac
+    fi
+  }
+  trap cleanup_tree EXIT
   FIX=$(mktemp -d "${TMPDIR:-/tmp}/tabichat-fixture-XXXXXX")
   PORT=$(free_port)
   [ -n "$PORT" ] || { log "could not get a free port"; exit 1; }
@@ -233,6 +247,7 @@ start() {
   fi
 
   printf '%s\n' "$NAME $FIX $PORT $ROOM $PHASE" > "$STATE"
+  FIX_RECORDED=1
   log "up: name=$NAME port=$PORT room=$ROOM acl=$PHASE dir=$FIX"
   echo "FIXTURE_NAME=$NAME"
   echo "FIXTURE_DIR=$FIX"
