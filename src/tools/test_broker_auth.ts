@@ -41,7 +41,7 @@
 // NO SECRET IS READ HERE. Cert and key PATHS are passed to the TLS layer; their contents are read
 // only to hand to mqtt.js, never printed, never asserted on. Per the fleet law of
 // key-file CONTENT is lane10's work alone.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { makePemReader, transportDecision } from "../extensions/tabichat/tlsopts.ts";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -275,6 +275,21 @@ const stamp = () => new Date(since).toISOString().slice(11, 19);
     const P2 = envOf(up2.out, "FIXTURE_PORT");
     const R2 = envOf(up2.out, "FIXTURE_ROOM");
     const U2 = `mqtts://127.0.0.1:${P2}`;
+    // THE LOG ARM NEEDS A LINE THE DAEMON CAN ACTUALLY PRINT. At the artifact's default log level a
+    // refused QoS0 publish leaves NO mark — measured: the phase-2 fixture's log held zero denial
+    // lines after the refused writes, and the old cell's pattern matched only load-time warnings,
+    // so it was green before any publish existed (fact
+    // F-tabichat-ac3-cause-cell-unfalsifiable-broker-auth-log-arm-20261121). `log_type all` makes
+    // the daemon print `Denied PUBLISH from <client> (... '<topic>' ...)` on a refused write. The
+    // line is appended to THIS fixture's own throwaway config — a shipped broker artifact, ACL byte
+    // or client file is never touched — and the container is restarted so the daemon reloads it.
+    // A restart, not a re-up: name, ports, certs and the fixture record stay this run's.
+    appendFileSync(join(D2, "config", "mosquitto.conf"), "\nlog_type all\n");
+    spawnSync("docker", ["restart", N2], { encoding: "utf8" });
+    for (let i = 0; i < 50; i++) {
+      if (logSince(N2, "10s").includes("Opening ipv4 listen socket")) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
     const c2 = certIn(D2);
     const w = await connect({ url: U2, ca: caPem(D2), cli: c2("lane11") });
     const f = await connect({ url: U2, ca: caPem(D2), cli: c2("lane6") });
@@ -288,6 +303,17 @@ const stamp = () => new Date(since).toISOString().slice(11, 19);
       f.client.on("message", (t, p) => heard2.push(`${t}|${p.toString()}`));
       await new Promise((r) => setTimeout(r, 300));
     }
+    // PAIRED NEGATIVE, run BEFORE any denial exists: the log arm must stay RED on an allowed-only
+    // round. This is the cell that reddens when the cause cell would have to pass on nothing —
+    // the falsifiability the old cell could not offer (root §2, and this leg IS a falsifiability
+    // fix, so the rule applies doubly).
+    w.client?.publish(`chat/${R2}/msg/lane11`, JSON.stringify({ nick: "lane11", message: "control-allowed" }));
+    await new Promise((r) => setTimeout(r, 600));
+    check(
+      "AC3 paired negative: with no ACL denial yet, the log arm stays RED (allowed-only round)",
+      /Denied PUBLISH/.test(logSince(N2, "60s")),
+      false,
+    );
     // POSITIVE half first: lane11 writes its OWN per-sender leaf. Must land, or the two negatives
     // below would only prove the broker is broken.
     w.client?.publish(`chat/${R2}/msg/lane11`, JSON.stringify({ nick: "lane11", message: "mine" }));
@@ -314,11 +340,12 @@ const stamp = () => new Date(since).toISOString().slice(11, 19);
       false,
     );
     check(
-      "AC3 the drop is the ACL's doing: the broker logged an ACL denial for that connection",
-      /ACL|denied|Not authorized|not authorized/i.test(logSince(N2, "30s")) ||
-        // mosquitto drops a QoS0 publish silently at log level notice; the delivered count above is
-        // the primary evidence, so this cell accepts the log OR the absence in heard2
-        !heard2.some((l) => l.includes("not-mine")),
+      // The title names the arm it reads: the LOG arm — a `Denied PUBLISH` line the daemon printed
+      // under `log_type all` — and nothing else. The old cell's second disjunct (absence in
+      // heard2) is gone: that is the negative cell above's evidence, and under `||` this cell
+      // passed whenever that one passed. One arm, one job, and it can fail.
+      "AC3 the drop is the ACL's doing: the broker logged a Denied PUBLISH for that connection (log arm: log_type all)",
+      /Denied PUBLISH/.test(logSince(N2, "60s")),
       true,
     );
   }
