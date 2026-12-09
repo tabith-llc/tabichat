@@ -85,9 +85,12 @@ const matchesResultTopic = (topic, filter) => {
   return f.every((part, i) => part === "+" || part === t[i]);
 };
 
-const [by, to, action] = process.argv.slice(2);
-if (!by || !to || !action) {
-  console.error("usage: lane_admin.mjs <by-nick> <target-nick> <renew|compact|shutdown>");
+const [by, to, action, leg] = process.argv.slice(2);
+if (!by || !to || !action || process.argv.length > 6) {
+  console.error("usage: lane_admin.mjs <by-nick> <target-nick> <renew|compact|shutdown> [leg]");
+  console.error("  [leg] = the leg the seat is CURRENTLY on (#821): it travels with the request so the");
+  console.error("          renewal bar compares the sheet against the act, not a boot-time pin. Omit it");
+  console.error("          and the seat's own MQTT_LEG stays the key.");
   process.exit(2);
 }
 
@@ -170,7 +173,9 @@ c.on("connect", () => {
   c.subscribe(resultTopic, () => {
     c.publish(
       `chat/${room}/_ctl`,
-      JSON.stringify({ kind: ADMIN_KIND, action, by, to, id, ts: Date.now() }),
+      // `leg` rides the request only when the caller named one, so an old three-argument invocation
+      // publishes byte-identically to before (#821).
+      JSON.stringify({ kind: ADMIN_KIND, action, by, to, id, ts: Date.now(), ...(leg ? { leg } : {}) }),
     );
     console.log(`published lane-admin ${action} for ${to} from ${by} on chat/${room}/_ctl — awaiting outcome`);
   });

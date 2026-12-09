@@ -1986,6 +1986,56 @@ const noDirs = adminVerdict({
 });
 check("a caller with NO dirs gets the shipped verdict: the audit never reads an ambient /tmp",
   noDirs.ok, true);
+// --- #821 — the leg key travels with the request, and the guard does not move ----------------
+// One stale pin N=954, the seat actually on leg N+k=959 (lane3's sheet names 959; lane6's names 954).
+// The three measurements are the AC's, at ONE pin, through the SAME adminVerdict -> auditHandoff ->
+// handoffContentVerdict chain the live lane runs.
+const R821 = { ...R9, MQTT_LEG: "954" }; // the stale BOOT pin: N
+check("#821 AC3-a: sheet names N+k, the request carries N+k — ADMITTED (today at base this refused)",
+  adminVerdict({
+    action: "renew", by: "lead-agent", to: "lane3", self: "lane3", allow: ALLOW, env: R821,
+    idle: true, resumeWritten: true, resumeSearched: [A9], leg: "959",
+  }).ok, true);
+const legWrong = adminVerdict({
+  action: "renew", by: "lead-agent", to: "lane3", self: "lane3", allow: ALLOW, env: R821,
+  idle: true, resumeWritten: true, resumeSearched: [A9], leg: "954",
+});
+check("#821 AC3-b: sheet names N+k, the request carries N — REFUSED (a wrong key still bites)",
+  legWrong.ok, false);
+says("...and the refusal names the sheet's leg", String((legWrong as { reason?: string }).reason), "leg 959");
+says("...and the refusal names the key's leg", String((legWrong as { reason?: string }).reason), "leg 954");
+check("#821 AC3-c: sheet names N+k, no argument — REFUSED, the pin path is today's path",
+  adminVerdict({
+    action: "renew", by: "lead-agent", to: "lane3", self: "lane3", allow: ALLOW, env: R821,
+    idle: true, resumeWritten: true, resumeSearched: [A9],
+  }).ok, false);
+check("#821 negative: the leg argument opens no OTHER door — compact is untouched by it",
+  adminVerdict({
+    action: "compact", by: "lead-agent", to: "lane6", self: "lane6", allow: ALLOW, env: R821,
+    idle: true, resumeWritten: true, resumeSearched: [A9], leg: "999",
+  }).ok, true);
+// The key's path, wired: the tool puts it on the wire only when given, index.ts reads it off the wire
+// with a type check (the payload arrives unauthenticated), and adminVerdict hands it to auditHandoff.
+// Labelled greps, same standing as the other SOURCE SHAPE cells: they prove the call is written.
+check("#821 wired: lane_admin.mjs takes the optional leg argument and puts it on the wire only when given",
+  /const \[by, to, action, leg\] = process\.argv\.slice\(2\);/.test(toolCode) &&
+  /\.\.\.\(leg \? \{ leg \} : \{\}\)/.test(toolCode), true);
+check("#821 wired: the usage line names the optional argument, and wrong arity still exits 2",
+  tool.includes("<renew|compact|shutdown> [leg]") && /process\.argv\.length > 6/.test(toolCode), true);
+check("#821 wired: index.ts passes the request's leg to the gate, type-checked",
+  /leg: typeof msg\.leg === "string" \? msg\.leg : undefined/.test(indexCode), true);
+check("#821 wired: adminVerdict hands the leg to auditHandoff, whose ?? falls back to the pin",
+  /auditHandoff\(\{ nick: opts\.self, env: opts\.env, dirs: searched, leg: opts\.leg \}\)/.test(LA), true);
+// NEGATIVE CONTROL (#821): each predicate above reads NO against the same source with its field
+// stripped, so quietly dropping the wiring again reddens the cell instead of passing silently.
+check("#821 NEGATIVE CONTROL: the same predicates say NO to the field-stripped source",
+  [
+    !/const \[by, to, action, leg\]/.test(toolCode.replace("const [by, to, action, leg] =", "const [by, to, action] =")) &&
+      !/\.\.\.\(leg \?/.test(toolCode.replace("...(leg ? { leg } : {})", "")),
+    !/leg: typeof msg\.leg/.test(indexCode.replace(/leg: typeof msg\.leg === "string" \? msg\.leg : undefined,/, "")),
+    !/leg: opts\.leg/.test(LA.replace("dirs: searched, leg: opts.leg }", "dirs: searched }")),
+  ],
+  [true, true, true]);
 check("★ and the per-boot loop brake still fires FIRST — good sheet, stale sheet, it is the brake that answers",
   autoRenewVerdict({ armed: true, percent: 90, floorPct: 75, renewedThisBoot: true, resumeWritten: true, nick: "lane6", env: { MQTT_LEG: "959" }, dirs: [A9] }).reason,
   "already auto-renewed once this boot — no renew loop");

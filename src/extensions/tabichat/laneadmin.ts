@@ -144,6 +144,13 @@ export type AdminMsg = {
   to?: string;
   id?: string;
   ts?: number;
+  /**
+   * #821 — the leg the DISPATCHER says the seat is running, carried on the request so the renewal
+   * bar can compare the sheet against the ACTUAL key instead of the boot-time `MQTT_LEG` pin.
+   * Absent = today's behaviour exactly: the seat's own pin is the key. A wrong leg here refuses
+   * (the guard still bites), it never launders — the same self-asserted convention `by` already is.
+   */
+  leg?: string;
 };
 
 /** Is this control-topic payload an admin request at all? Shape only, no authority. */
@@ -322,6 +329,12 @@ export const adminVerdict = (opts: {
   idle: boolean;
   resumeWritten: boolean;
   /**
+   * #821 — the leg the request carries (the dispatcher's word for the leg the seat is on). It moves
+   * to the act through `auditHandoff`'s own `leg` option; undefined keeps the boot-time pin as the
+   * key, byte-identical to the shipped behaviour.
+   */
+  leg?: string;
+  /**
    * The dirs this seat actually searched for a handoff, in search order. Optional
    * and defaulted, so every existing caller and every existing cell reads the OLD sentence unchanged;
    * only a caller that HAS the dirs (index.ts → `resumeSearchDirs()`) gets the informative one.
@@ -434,7 +447,7 @@ export const adminVerdict = (opts: {
   // gate cannot see it, so re-checking it against this run's clock would invent refusals for exactly
   // the pre-renew sheets the admission rule says must be admitted.
   if ((act === "shutdown" || act === "renew") && searched.length) {
-    const audited = auditHandoff({ nick: opts.self, env: opts.env, dirs: searched });
+    const audited = auditHandoff({ nick: opts.self, env: opts.env, dirs: searched, leg: opts.leg });
     if (audited.audited && !audited.ok) return { ok: false, speak: true, reason: audited.reason };
   }
   return { ok: true, action: act, by, arm: !opts.idle };
