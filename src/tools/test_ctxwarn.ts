@@ -344,8 +344,14 @@ console.log("\n== iid 17: handoffContentVerdict — both doors, both ways ==");
 const stale = handoffContentVerdict("RESUME-lane3-0554ee.md", GOOD, "961");
 check("RENEW REFUSED: a sheet for leg 954 cannot stand for leg 961, same boot and all", stale.ok, false);
 says("...and the refusal prints the leg the sheet describes", stale.reason, "leg 954");
-says("...and the leg the seat is actually on", stale.reason, "leg 961");
-says("...and how to fix it", stale.reason, "Write a handoff for leg 961");
+says("...and the leg the key holds", stale.reason, "leg 961");
+// #821 — the advice was re-paired, not deleted. The old text told the seat to write a sheet for the
+// declared leg; when the declared leg is a stale BOOT pin, that instruction is for a leg that is over.
+says("...and it says the declared leg can be the stale half — check the ACTUAL leg first", stale.reason, "check which leg this seat is ACTUALLY running");
+says("...and it names the fix that moves the key: the leg argument of lane_admin.mjs", stale.reason, "optional leg argument of lane_admin.mjs");
+says("...and keeps the iid-17 reference", stale.reason, "iid 17");
+check("NEGATIVE (#821): the refusal no longer tells a seat to write a sheet for the leg it holds",
+  stale.reason.includes("Write a handoff for leg 961"), false);
 const match = handoffContentVerdict("RESUME-lane3-0554ee.md", GOOD, "954");
 check("PASSES: the same sheet, for the leg the seat is running", match.ok, true);
 says("...and the accepted reason says what it checked", match.reason, "names leg 954");

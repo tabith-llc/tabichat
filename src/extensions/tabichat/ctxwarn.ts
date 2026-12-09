@@ -392,10 +392,12 @@ export const handoffContentVerdict = (
       ...base,
       ok: false,
       reason:
-        `${name} describes leg ${legFile}, but this seat is running leg ${legDeclared} — that sheet is current ` +
-        `by BOOT, which is the wrong key (iid 17): obeying it would hand the next seat instructions for a task ` +
-        `that is already finished. Write a handoff for leg ${legDeclared} — same path, first line ` +
-        `\`leg ${legDeclared} — <one-line verdict>\`.`,
+        `${name} describes leg ${legFile}, but the key this check holds is leg ${legDeclared} (iid 17). ` +
+        `Before writing anything, check which leg this seat is ACTUALLY running: ${LEG_ENV} is fixed at ` +
+        `BOOT and does not advance across a renewal, so it can be the stale half of this pair. The fix ` +
+        `is usually to move the key, not the sheet — the dispatcher who knows the seat's current leg ` +
+        `passes it as the optional leg argument of lane_admin.mjs, and the bar compares the sheet ` +
+        `against that instead. Write a new sheet only when this one truly describes a task that is over.`,
     };
   if (present.length < RESUME_MIN_SECTIONS)
     return {

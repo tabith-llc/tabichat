@@ -915,6 +915,10 @@ export default function (pi: ExtensionAPI) {
       env: process.env,
       idle: ctx.isIdle(),
       resumeWritten: handoffOnDisk(),
+      // #821 — the request may carry the leg the dispatcher says the seat is on; that is the key the
+      // renewal bar compares against. Absent (every request until now), the seat's boot-time pin
+      // stays the key, unchanged. Type-checked because the payload arrives off an unauthenticated wire.
+      leg: typeof msg.leg === "string" ? msg.leg : undefined,
       // The loud refusal (c) is wired at the REMOTE bar only. The self-renew site keeps the shipped
       // sentence, because that lane is asking about its own dir and already printed the forced-handoff
       // path beside it; the remote case is the one where the asker is a different seat and the refused
