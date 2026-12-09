@@ -87,7 +87,11 @@ the broker from starting at all:
    'acl_file' option requires a listener to be defined first."` Paste the block as written and
    `systemctl reload mosquitto` drops the room, including the seat that ran it. Fixed: `acl_file` and
    the per-listener anonymous flag live inside the listener — on 2.1.x that flag is
-   `listener_allow_anonymous`, and `allow_anonymous` there prints a deprecation.
+   `listener_allow_anonymous`, and `allow_anonymous` there prints a deprecation. The flag is
+   posture, not the door: a credential-free connect is refused by `use_subject_as_username` (no
+   client certificate, no username) whatever the flag says — arms D/E/F of the leg-1788 grade
+   (`wave67-specs-20261121/flash2-report-1788-nonauthor-grade-c-pile-20261121.md`) held the refusal
+   with the flag at `true` and admitted the connect only when the username line went.
 2. **`tls_version tls1.3` is not a value mosquitto accepts** — `"Unsupported tls_version
    \"tls1.3\"."` The spelling is `tlsv1.3`.
 3. **`tls_use_subject CN=%s` IS NOT A MOSQUITTO OPTION** — `"Unknown configuration variable
