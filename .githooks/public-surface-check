@@ -1,0 +1,34 @@
+#!/bin/sh
+# public-surface-check — marker-free wrapper: invokes the PRIVATE public-surface scanner over the
+# staged set. This is the commit-time boundary of leg 5420 (the tabichat roster exposure).
+#
+# THIS FILE CARRIES NO MARKERS AND NO PRIVATE PATHS. A guard that embeds the vocabulary it
+# catches re-leaks what it catches. The scanner and its marker file are private fleet tools; this
+# wrapper resolves the scanner ONLY through $VENYA_PUBLIC_SURFACE_SCAN, which the fleet wiring
+# sets. A conventional path literal was rejected on purpose: the scanner lives under the private
+# workspace root, and writing that path here would put a private-path marker in the public tree —
+# the guard would then flag its own wrapper. The env var is the marker-free way to name it.
+#
+# Fail-closed, the house posture of this repo's own secret guard: if the var is unset, the file is
+# unreadable, or the scan refuses, this refuses rather than passing an unchecked commit. Writes to
+# this repo happen on fleet machines, where the wiring sets the var; a clone without it cannot arm
+# the guard and is refused, never silently unchecked.
+#
+# Enablement and the exact pre-commit invocation are a post-review wiring act (leg 5420 report);
+# this wrapper is the tracked, marker-free piece that wiring calls.
+set -u
+scan="${VENYA_PUBLIC_SURFACE_SCAN:-}"
+if [ -z "$scan" ]; then
+  printf '%s\n' "public-surface-check: VENYA_PUBLIC_SURFACE_SCAN is not set — the private scanner cannot be located, so the staged set cannot be screened. Refusing rather than committing unchecked." >&2
+  exit 1
+fi
+if [ ! -f "$scan" ]; then
+  printf '%s\n' "public-surface-check: VENYA_PUBLIC_SURFACE_SCAN=$scan is not a readable file — refusing rather than committing unchecked." >&2
+  exit 1
+fi
+python3 "$scan" --staged
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  printf '%s\n' "public-surface-check: the staged set was refused (rc $rc) — see the scanner output above. Do NOT add an exclusion to make this pass and do NOT use --no-verify: rule on each hit with a reason." >&2
+fi
+exit "$rc"
