@@ -132,7 +132,7 @@ start() {
   # here rather than in the mint: `docs/broker/acl-supplementary.conf` carries the drain identity's
   # `topic write chat/+/_ctl/#`, and a wide `_ctl` write grant inside a throwaway broker is exactly
   # the hole that `test_ack_watch_broker.ts` and `test_retention.ts` refuse by reading the generated
-  # ACL. `roster.txt` names real lanes; it is already overridden by the explicit $NICKS below, and it
+  # ACL. The site's roster names real lanes (the repo ships none); it is already overridden by the explicit $NICKS below, and it
   # is set to a path that does not exist so a future caller cannot inherit it by accident. An absent
   # include is ANNOUNCED by the mint, never invented.
   TABICHAT_ROOM="$ROOM" TABICHAT_ROSTER="$FIX/pki/roster-none.txt" \

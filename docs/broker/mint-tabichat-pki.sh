@@ -29,7 +29,8 @@
 #          sh mint-tabichat-pki.sh -o /tmp/tabichat/pki -c 90 wren ultra clerk courier
 #
 # WHERE THE NICKS COME FROM, and which wins. With no nicks on the command line the list is read from
-# the tracked roster `docs/broker/roster.txt` (override the path with TABICHAT_ROSTER). PASSING NICKS
+# the SITE's roster — `roster.txt` beside this script by default (override the path with
+# TABICHAT_ROSTER); this repo ships no roster, because a roster names a site's own seats. PASSING NICKS
 # ON THE COMMAND LINE OVERRIDES THE ROSTER — an explicit run uses ONLY its own arguments and the
 # roster is not merged in. The script names the source and the count on every run, because a silently
 # ignored argument is how a mint mints the wrong set. The nick list is still a site value: a roster
