@@ -14,7 +14,6 @@ port was opened — by this change or by any file here.
 | `acl-phase1.conf` | phase 1 ACL — authentication, flat room topic. Matches the client bytes shipped on this branch | the owner |
 | `acl.conf` | the READING copy: both shapes, the ordering law, and what neither closes | nobody, it is prose |
 | `mint-tabichat-pki.sh` | mints the CA, the broker leaf, one client leaf **per nick**, and `acl-generated.conf` (phase 2); `add-nick`/`add-leaf` sign one more leaf against a CA that already exists | the owner, on his own box |
-| `roster.txt` | the generator's **default nick list** — the seats that get a leaf and a per-nick ACL block | read by `mint-tabichat-pki.sh` |
 | `acl-supplementary.conf` | the **non-seat grants**, appended verbatim to every generated ACL — the drain `operator` and any machine identity that follows it | read by `mint-tabichat-pki.sh` |
 | `../src/tools/broker-fixture.sh` | starts `tabichat.conf` in a loopback container so the refusals are OBSERVED | any lane, on its own port |
 
@@ -25,15 +24,17 @@ site value at both doors:
 
 - **`mint-tabichat-pki.sh -o <dir> [all nicks]`** mints one client certificate per nick, and the
   phase-2 ACL lines are generated from the same list — so the roster you pass decides what the
-  broker will accept later. With no nicks on the command line it reads `roster.txt`; **passing nicks
-  overrides that file rather than merging with it**, and the run prints which list it used and how
-  many names came from it. A site that renames a seat after minting needs a re-issue; pick your
-  names, then mint.
+  broker will accept later. With no nicks on the command line it reads the site's roster file —
+  `roster.txt` beside the script by default, or wherever `TABICHAT_ROSTER` points. The roster is
+  site data: you create and keep it, and this repo ships none, because a roster names a site's own
+  seats. **Passing nicks overrides that file rather than merging with it**, and the run prints which
+  list it used and how many names came from it. A site that renames a seat after minting needs a
+  re-issue; pick your names, then mint.
 - **`acl-generated.conf` is rewritten from scratch on every run**, so a nick or a grant that lives
   only in the installed file is **deleted by the next regeneration, silently** — and the leaf expiry
-  means a regeneration is scheduled, not optional. That is why the two lists above are tracked: a
-  seat belongs in `roster.txt`, a non-seat identity in `acl-supplementary.conf`, and neither belongs
-  in a hand edit.
+  means a regeneration is scheduled, not optional. That is why the lists are files and not hand
+  edits: a seat belongs in the site's roster, a non-seat identity in `acl-supplementary.conf`, and
+  neither belongs in a hand edit.
 - **`mint-tabichat-pki.sh -o <dir> add-nick <nick>`** signs one new leaf against the CA already in
   that directory and appends its ACL block; **`add-leaf <nick>`** signs the leaf and writes no block,
   for an identity whose grant comes from the include file. Neither creates or re-issues a CA — the
@@ -43,7 +44,7 @@ site value at both doors:
   taken quietly from a default. A cell that needs specific identities declares them in its own
   environment; the shipped test cells already do.
 
-- **Whatever the roster holds, it holds completely.** A live identity that is in neither `roster.txt` nor
+- **Whatever the roster holds, it holds completely.** A live identity that is in neither your roster nor
   its `# NOT ON THIS ROSTER` block is a defect in that file — and the named rows are where an open
   question stays open, so an identity under "rule them or retire" is marked OPEN there rather than being
   retired by silence or minted by a helpful hand.
@@ -323,7 +324,7 @@ install of a generated ACL, in order, and a non-empty diff is a STOP rather than
    (a throwaway CA, its own dir, destroyed after): `grep '^user CN=' <scratch>/acl-generated.conf`.
 4. **Print BOTH lists, diff them, and read the diff before any file moves.** Same set on both sides is
    the only result that lets the install proceed. A name present in service and absent from the
-   generated list goes into `roster.txt` (a seat) or `acl-supplementary.conf` (a non-seat grant) and the
+   generated list goes into the site's roster (a seat) or `acl-supplementary.conf` (a non-seat grant) and the
    generation is re-run — it does not go in by hand in the installed copy, which is the habit this
    section exists to end. A name present in the generated list and absent in service is a new identity,
    which is expected and is read as such.
