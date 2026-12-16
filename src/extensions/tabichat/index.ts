@@ -2922,7 +2922,19 @@ export default function (pi: ExtensionAPI) {
     if (giveUpNow(blockRefusals, false)) {
       forced = false;
       gaveUp = true;
-      const line = giveUpLine(nick, Math.floor(CTX_FORCE), resumeFile);
+      // iid 47: the LANE'S OWN reading goes in first and the floor beside it. Reading it here rather
+      // than from a cached local is deliberate — this handler may run long after the turn that last
+      // measured usage, and a stale figure printed as "hit" would be the same fault in a new shape.
+      // No reading at all (no declared window, no response yet) prints as no reading.
+      const giveUpUsage = ctx.getContextUsage();
+      const line = giveUpLine(
+        nick,
+        giveUpUsage && giveUpUsage.percent !== null && giveUpUsage.percent !== undefined
+          ? giveUpUsage.percent
+          : null,
+        Math.floor(CTX_FORCE),
+        resumeFile,
+      );
       // The same entry as the broker refusal above, for the same reason (iid 11): the record is laid
       // down first and the toast second, in one call, and the ordering is the belt — a give-up line
       // that a disposed context swallowed is the worst kind of silence.
