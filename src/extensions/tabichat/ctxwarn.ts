@@ -555,9 +555,24 @@ export const forceRoomLine = (
     s.contextWindow,
   )} (at or over ${forcePct}%) — tools stay blocked until it writes ${path}, then the lane carries on`;
 
-/** The line the room gets when a lane will not cooperate. Loud, because a stalled lane is worse. */
-export const giveUpLine = (nick: string, pct: number, path: string): string =>
-  `@${LEAD_NICK} ${nick} hit ${pct}% context and did not write its RESUME file (${path}) — blocking dropped, this lane needs the owner`;
+/**
+ * The line the room gets when a lane will not cooperate. Loud, because a stalled lane is worse.
+ *
+ * It states TWO facts, because they are two facts (iid 47): how full this lane actually got, and
+ * the floor it was over. The old shape printed the floor alone under the word "hit", so a lane at
+ * 55% and a lane at 15% were described in identical words by the sentence the fleet acts on — a
+ * number without the reading that earned it.
+ *
+ * `samplePct` is the lane's OWN reading and may be null (pi has not answered yet, or no declared
+ * window): then this says so instead of inventing a figure. `floorPct` is the threshold, named as a
+ * threshold.
+ */
+export const giveUpLine = (nick: string, samplePct: number | null, floorPct: number, path: string): string =>
+  `@${LEAD_NICK} ${nick} ${
+    samplePct === null
+      ? "has no readable context figure (pi has not reported usage for this model)"
+      : `hit ${Math.floor(samplePct)}% context, over its ${floorPct}% handoff floor`
+  } and did not write its RESUME file (${path}) — blocking dropped, this lane needs the owner`;
 
 /** What the lane reads on every blocked call: the path, the shape, and how to get unblocked. */
 export const forceBlockNote = (path: string): string =>

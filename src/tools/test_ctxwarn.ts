@@ -275,7 +275,50 @@ check("...and says nothing was killed", forceBlockNote("/x").includes("Nothing i
 check("the template asks for uncommitted/unpushed state", RESUME_TEMPLATE.includes("uncommitted or unpushed"), true);
 check("the trigger line addresses the lead", forceRoomLine("lane1", at(76), 75, "/r/RESUME-lane1-000001.md", ["lead-agent", "lane16"]).includes("@lead-agent"), true);
 check("...and carries the path", forceRoomLine("lane1", at(76), 75, "/r/RESUME-lane1-000001.md", ["lane16"]).includes("/r/RESUME-lane1-000001.md"), true);
-check("the give-up line names the lane and the file", giveUpLine("lane1", 75, "/r/RESUME-lane1-000001.md").includes("did not write its RESUME file"), true);
+// ─── iid 47 — the give-up line prints the READING, with the floor beside it ──────────────────────
+// The old shape was called with Math.floor(CTX_FORCE) as its only number, so every stalled lane read
+// the same "hit 15%" whatever its sample: three room lines inside one hour (15%, 15%, 15%) belonged
+// to lanes at 19%, 40% and 55%. Both facts are printed now, and they are two facts.
+const GIVE_UP_PATH = "/r/RESUME-lane1-000001.md";
+check(
+  "the give-up line names the lane and the file",
+  giveUpLine("lane1", 75, 50, GIVE_UP_PATH).includes("did not write its RESUME file"),
+  true,
+);
+check(
+  "47 POSITIVE: a lane's own reading is the number after `hit`",
+  giveUpLine("flash1", 55.4, 50, GIVE_UP_PATH).includes("hit 55% context"),
+  true,
+);
+check(
+  "47 POSITIVE: ...and the floor is named as a floor, not as the hit",
+  giveUpLine("flash1", 55.4, 50, GIVE_UP_PATH).includes("over its 50% handoff floor"),
+  true,
+);
+check(
+  "47 NEGATIVE: the reading is never the floor when the two differ — 19% does not print 50% as its hit",
+  /hit 50%/.test(giveUpLine("flash2", 19.2, 50, GIVE_UP_PATH)),
+  false,
+);
+check(
+  "47 NEGATIVE: two different samples give two different lines (the fault this row records)",
+  giveUpLine("flash1", 19.2, 50, GIVE_UP_PATH) === giveUpLine("flash1", 55.4, 50, GIVE_UP_PATH),
+  false,
+);
+check(
+  "47 NEGATIVE: no reading at all says there is none instead of printing a figure",
+  [
+    giveUpLine("flash3", null, 50, GIVE_UP_PATH).includes("has no readable context figure"),
+    /hit \d+%/.test(giveUpLine("flash3", null, 50, GIVE_UP_PATH)),
+  ],
+  [true, false],
+);
+// The bar the ticket names: the fix must not quiet the line, drop the path, or change who hears it.
+const GU = giveUpLine("flash1", 55.4, 50, GIVE_UP_PATH);
+check("47 BAR: exactly one sentence, no embedded newline", GU.split("\n").length, 1);
+check("47 BAR: it still addresses the lead", GU.startsWith("@lead-agent "), true);
+check("47 BAR: it still names the path to write", GU.includes(GIVE_UP_PATH), true);
+check("47 BAR: it still ends on what the owner is needed for", GU.endsWith("this lane needs the owner"), true);
 
 
 // ─── iid 17 — the payload bar and leg currency ──────────────────────────────────────
