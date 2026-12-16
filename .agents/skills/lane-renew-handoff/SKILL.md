@@ -84,11 +84,14 @@ not a human message.
 The boot tag changes across a renew, which is why a second renew of the same seat can correctly refuse until it
 writes again. That loop brake is a feature; do not "fix" it by deleting or renaming handoffs.
 
-## When the room says the lead seat is refreshing
+## When a seat's renewal crosses your work
 
-That line is the mechanism, published by the coordinating seat's own extension the moment its session is about to
-be replaced. **It is not a stop order.** Keep executing, keep landing your report at its durable path, keep
-committing and pushing on your branch. Queue, do not drop: verdicts produced during the hold go into the report
-file and go out as one line with the path after the restore lands. The hold is on the channel **to that lead**,
-never on the work, and it never applies to traffic from the human. If no restore line arrives after a reasonable
-window, assume the seat died or forgot and resume posting — say that you did.
+No line announces it. Fleet law `R-3007` retired the room-wide comms-state broadcast, so a renewing seat
+publishes nothing and no restore line follows it — a quiet room is the normal shape of somebody else's refresh.
+**Nothing about that is a stop order for you.** Keep executing, keep landing your report at its durable path,
+keep committing and pushing on your branch. A verdict produced while the coordinating seat is between sessions
+is addressed to its nick, held by the broker, and read when that seat wakes; if it has not been read after a
+reasonable window, assume the seat died or forgot and resume posting — say that you did.
+
+If you still see an older build's refresh line in the room, read it as information about delivery, not as an
+order, and do not wait for a restore that no current build sends.

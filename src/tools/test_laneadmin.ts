@@ -15,7 +15,7 @@
  *     registers the renew command. It is a grep, not a runtime test, and says so.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -92,6 +92,7 @@ import {
 // PART B imports the matcher and its stat type from ctxwarn.ts, where they live.
 import {
   pickResumeHandoff,
+  RESUME_MIN_BYTES,
   RESUME_SCAN_MAX,
   RESUME_TEMPLATE,
   type ResumeFileStat,
@@ -551,8 +552,12 @@ check("NEGATIVE B: the no-handoff arm keeps its own sentence and its HOLD tail",
 const refusedArm = wakeDirective(null, "", "", { name: "RESUME-lane1-000000.md", reason: "answers 2/7 blocks", scanned: 3, truncated: false, dirs: ["/tmp/tabichat"] }, true);
 check("NEGATIVE B: a REFUSED sheet is still refused, never resumed",
   refusedArm.includes("REFUSED") && !refusedArm.includes("continue the named run"), true);
-check("the LEAD arm is out of scope: a marker never rewrites the restore duty",
-  wakeDirective("/p", "lane11", "", null, true).includes("FIRST ACT: publish the restore line"), true);
+// #44 RE-PAIRED, NOT DELETED. This cell used to pin that the LEAD arm keeps its restore BROADCAST
+// even under an in-flight marker. R-3007 retired that line, so the same instrument now pins the rule
+// that replaced it: the LEAD arm carries no comms-state instruction of any kind, marker or not.
+check("#44 the LEAD arm orders no comms-state act, with or without an in-flight marker",
+  [/publish the restore line/.test(wakeDirective("/p", "lane11", "", null, true)),
+   /comms with/.test(wakeDirective("/p", "lane11", "", null, true))], [false, false]);
 check("the LEAD arm gains no worker resume clause either",
   wakeDirective("/p", "lane11", "", null, true).includes("continue the named run"), false);
 check("wake with no handoff says there is none", wakeDirective(null).includes("NO RESUME file"), true);
@@ -663,21 +668,34 @@ check("an empty self is never a lead", shouldHoldBeforeRenew("", "lane11"), fals
 check("an empty lead nick holds nothing (no accidental @all when LEAD_NICK is unset)", shouldHoldBeforeRenew("lane11", ""), false);
 check("surrounding spaces do not defeat the match", shouldHoldBeforeRenew(" lane11 ", "lane11"), true);
 check("a different nick that merely contains the lead's does not match", shouldHoldBeforeRenew("lane11z", "lane11"), false);
-check("the hold names who is going away", leadHoldLine("lane11").includes("lane11 refreshing"), true);
-check("the hold states the restore condition, not a time", leadHoldLine("lane11").includes("until the restore line lands"), true);
-check("the hold says work does NOT stop (it is not a stall order)", leadHoldLine("lane11").includes("Work does NOT stop"), true);
+// #44 — these three pin the WORDING, which survives on purpose: `controlChannelOf` matches exactly
+// these bytes, and lines published before this change are still in peers' journals and held mail.
+// What moved is the EMIT (see the renew-handler cells below), not the vocabulary.
+check("the hold text still reads the way lanes were trained on it (who is going away)",
+  leadHoldLine("lane11").includes("lane11 refreshing"), true);
+check("and it still states the restore CONDITION, not a time", leadHoldLine("lane11").includes("until the restore line lands"), true);
+check("and it still says work does NOT stop, so a historical line is never misread as a stall order",
+  leadHoldLine("lane11").includes("Work does NOT stop"), true);
 const lw = wakeDirective("/r/RESUME-lane11-abcd.md", "lane11");
-check("lead wake line tells it to publish the restore line", lw.includes("FIRST ACT: publish the restore line"), true);
-check("lead wake line quotes the restore wording lanes are trained on", lw.includes("lead seat restored — comms with lane11 open again"), true);
+// #44 — PAIRED NEGATIVE where the positive used to be: the renewed LEAD is told nothing about
+// comms state. Both directions are here, because a directive that merely stopped mentioning the
+// words would satisfy the first and hide a re-added order in other words.
+check("#44 NEGATIVE the lead wake line orders no restore broadcast",
+  [/publish the restore line/.test(lw), /lead seat restored/.test(lw), /open again/.test(lw)], [false, false, false]);
+check("#44 POSITIVE CONTROL the same line still names the seat, its handoff and the re-ship duty",
+  [lw.includes("this LEAD seat (lane11) was renewed"), lw.includes("/r/RESUME-lane11-abcd.md"),
+   lw.includes("re-ship every dispatch that has an ack and no report")], [true, true, true]);
 check("lead wake line still names the handoff", lw.includes("/r/RESUME-lane11-abcd.md"), true);
 check("lead wake line orders the re-ship duty explicitly", lw.includes("re-ship every dispatch that has an ack and no report"), true);
 const lwn = wakeDirective(null, "lane11");
-check("lead with NO handoff: restore first, then admit it woke blank", lwn.includes("FIRST ACT: publish the restore line") && lwn.includes("NO handoff"), true);
+check("#44 lead with NO handoff: no broadcast order, and it still admits it woke blank",
+  !/publish the restore line/.test(lwn) && lwn.includes("NO handoff"), true);
 check("lead with no handoff is told not to self-assign", lwn.includes("Do not pick your own next task"), true);
 check("a LANE wake line does NOT tell it to broadcast to the room", wakeDirective("/p", "").includes("restore line"), false);
 check("lane wake line is unchanged for workers (no @all noise)", wakeDirective("/p", "").includes("renewed, holding"), true);
 const w5 = await runWake([{ path: "/dur/RESUME-lane11-123456.md", bytes: 500 }], { leadNick: "lane11" });
-check("EXECUTED as lead: delivered line is the lead form", w5.sent[0].content.includes("FIRST ACT: publish the restore line"), true);
+check("#44 EXECUTED as lead: the delivered line carries no comms order (the act, not a grep)",
+  /restore line|open again|hold all comms/.test(w5.sent[0].content), false);
 check("EXECUTED as lead: handoff path present", w5.sent[0].content.includes("RESUME-lane11-123456.md"), true);
 const w6 = await runWake([{ path: "/dur/x.md", bytes: 500 }], {});
 check("EXECUTED as worker: line is the lane form", w6.sent[0].content.includes("renewed, holding"), true);
@@ -708,13 +726,106 @@ check("and both arms share the shipped prefix (the sentence is extended, not for
   wakeDirective("/same", "", "", null, true).startsWith(WPREFIX) &&
   wakeDirective("/same", "", "", null, false).startsWith(WPREFIX), true);
 rmSync(A9W, { recursive: true, force: true });
-check("the hold lives in the renew command handler, not at each caller", renewHandler.includes("shouldHoldBeforeRenew(nick, LEAD_NICK)"), true);
-check("and it is published BEFORE newSession, which is the whole point", renewHandler.indexOf("shouldHoldBeforeRenew") < renewHandler.indexOf("await ctx.newSession("), true);
-check("auto-renew does not get its own copy of the hold (single door)", (index.match(/shouldHoldBeforeRenew\(nick, LEAD_NICK\)/g) ?? []).length, 2);
-check("the hold is AWAITED, not fire-and-forget (it races the session change)", index.includes("await new Promise<void>((resolve, reject)"), true);
-check("the hold goes out steered and room-wide", index.includes('to: "all", steer: true'), true);
-check("the hold publish failure is LOUD and does not block the renew", index.includes("lead hold NOT published") && index.includes("the renew proceeds"), true);
+// #44 — THE EMIT IS GONE, AND THESE CELLS NOW PROVE ITS ABSENCE rather than its placement. Each one
+// is the negative of the cell it replaces, and the pair completes with the inbound parser cells:
+// the product stops publishing a line fleet law retired, while a line already in the wild is still
+// read as what it is. `shouldHoldBeforeRenew` survives with ONE remaining reader — the wake act's
+// role selector — which is why the count below is 1 and not 0 or 2.
+check("#44 the renew handler publishes no room-wide comms line at all",
+  /hold all comms|to: "all", steer: true|leadHoldLine/.test(renewHandler), false);
+check("#44 and the retired notice sentences are gone with it (loud-failure text included)",
+  [/lead hold NOT published/.test(index), /lead hold published/.test(index)], [false, false]);
+check("#44 shouldHoldBeforeRenew keeps exactly ONE reader — the wake act's role selector, not a publish",
+  (index.match(/shouldHoldBeforeRenew\(nick, LEAD_NICK\)/g) ?? []).length, 1);
+check("#44 POSITIVE CONTROL the surviving reader is the wake wiring and nothing else",
+  index.includes('leadNick: shouldHoldBeforeRenew(nick, LEAD_NICK) ? nick : ""'), true);
 check("the lead's nick is threaded into the wake act", index.includes('leadNick: shouldHoldBeforeRenew(nick, LEAD_NICK) ? nick : ""'), true);
+
+// ─── #46 — the refusal SENTENCE agrees with the filesystem ────────────��─────────────────────────
+// THE DEFECT. `handoffOnDisk()` answers the admission question with a boolean and the boolean is the
+// right thing to gate on; the SENTENCE was built from the boolean alone, so a sheet that EXISTS and
+// was refused (stale, or under the byte floor) was described as "no RESUME file for this seat" in a
+// directory that visibly holds one. The gate never changed — it still refuses — and these cells prove
+// the two halves now travel together: the verdict detail (`resumeRefusal`, name and reason only) is
+// optional, so a caller without it reads the shipped sentence byte-for-byte, and a caller with it
+// cannot print a claim the disk disproves.
+{
+  const stale = { name: "RESUME-lane1-000000.md", reason: "newest handoff RESUME-lane1-000000.md is STALE — mtime 5 is not newer than this seat's start 9" };
+  const remote = v({ action: "renew", by: "lead-agent", resumeWritten: false, resumeRefusal: stale, resumeSearched: ["/dur"] });
+  check("#46 REMOTE the refused-sheet sentence names the file and carries the predicate's reason",
+    [remote.ok, /RESUME-lane1-000000\.md/.test(String(remote.reason)), /STALE/.test(String(remote.reason))], [false, true, true]);
+  check("#46 REMOTE and it no longer claims the file is absent",
+    /no RESUME file for this seat/.test(String(remote.reason)), false);
+  // PAIRED NEGATIVE, the direction that matters: a genuinely missing sheet still refuses AND still
+  // says the true thing. Without this cell the fix could have been "never print the no-file sentence".
+  const missing = v({ action: "renew", by: "lead-agent", resumeWritten: false, resumeRefusal: null, resumeSearched: ["/dur"] });
+  check("#46 NEGATIVE a sheet that is genuinely absent still refuses, with the no-file sentence intact",
+    [missing.ok, /no RESUME file for this seat in \/dur/.test(String(missing.reason))], [false, true]);
+  check("#46 NEGATIVE CONTROL the same caller with no detail at all reads the shipped sentence unchanged",
+    String(v({ action: "renew", by: "lead-agent", resumeWritten: false, resumeSearched: ["/dur"] }).reason),
+    String(missing.reason));
+  // The ADMITTING case: a fresh sheet opens the door and prints no refusal at all.
+  check("#46 POSITIVE CONTROL a fresh sheet still admits (the bar did not move)",
+    v({ action: "renew", by: "lead-agent", resumeWritten: true, resumeRefusal: null }), { ok: true, action: "renew", by: "lead-agent", arm: false });
+  check("#46 shutdown carries the same bar and the same sentence",
+    [/IS on disk and was REFUSED/.test(String(v({ action: "shutdown", by: "lead-agent", resumeWritten: false, resumeRefusal: stale }).reason))], [true]);
+
+  // the self-renew door, same pair
+  const arBase = { armed: true, percent: 90, floorPct: 75, renewedThisBoot: false };
+  check("#46 SELF-RENEW a refused sheet is named, with its reason, instead of claimed absent", (() => {
+    const r = autoRenewVerdict({ ...arBase, resumeWritten: false, resumeRefusal: stale });
+    return [r.ok, /RESUME-lane1-000000\.md/.test(String((r as { reason?: string }).reason)), /no RESUME file/.test(String((r as { reason?: string }).reason))];
+  })(), [false, true, false]);
+  check("#46 SELF-RENEW NEGATIVE the absent case keeps the shipped sentence exactly",
+    autoRenewVerdict({ ...arBase, resumeWritten: false }), { ok: false, reason: "no RESUME file for this seat; renewing now would erase the only copy of its state" });
+  check("#46 SELF-RENEW POSITIVE CONTROL a fresh sheet still auto-renews",
+    autoRenewVerdict({ ...arBase, resumeWritten: true }), { ok: true });
+
+  // THE FILESYSTEM HALF, against a real directory: the sheet is written, aged behind the floor, and
+  // the detail is built the way `index.ts:handoffRefusal` builds it — scan, then keep name+reason when
+  // the scan refused a sheet that matched. The closure itself is not exported, so this proves the
+  // sentence a live seat would hear, not the closure's body; the two wiring cells below cover that.
+  {
+    const BOOT = Date.now(); // this seat's start, the same value index.ts mints as BOOT_AT_MS
+    const dir = mkdtempSync(join(tmpdir(), "iid46-"));
+    try {
+      const sheet = join(dir, `RESUME-lane1-460000.md`);
+      writeFileSync(sheet, "x".repeat(RESUME_MIN_BYTES + 40));
+      const past = new Date(BOOT - 60_000);
+      utimesSync(sheet, past, past);
+      const scan = pickResumeHandoff(
+        readdirSync(dir).filter((n) => n.startsWith("RESUME-")).map((n) => {
+          const st = statSync(join(dir, n));
+          return { name: n, bytes: st.size, mtimeMs: st.mtimeMs };
+        }), "lane1", BOOT);
+      const detail = scan.ok || scan.picked === null ? null : { name: scan.picked, reason: scan.reason };
+      const heard = v({ action: "renew", by: "lead-agent", resumeWritten: scan.ok, resumeRefusal: detail, resumeSearched: [dir] });
+      check("#46 FILESYSTEM a sheet that exists on disk and is older than this seat's start is refused AND named",
+        [scan.ok, detail !== null, /is STALE/.test(String(heard.reason)), /RESUME-lane1-460000\.md/.test(String(heard.reason))],
+        [false, true, true, true]);
+      check("#46 FILESYSTEM NEGATIVE the sentence does not claim the directory is empty",
+        /no RESUME file/.test(String(heard.reason)), false);
+      // and the paired negative on the same fixture: delete the sheet, and the no-file sentence returns.
+      rmSync(sheet);
+      const gone = pickResumeHandoff([], "lane1", BOOT);
+      const goneDetail = gone.ok || gone.picked === null ? null : { name: gone.picked, reason: gone.reason };
+      check("#46 FILESYSTEM NEGATIVE with the sheet removed, the refusal says no file and names none",
+        [gone.ok, goneDetail, /no RESUME file for this seat/.test(String(v({ action: "renew", by: "lead-agent", resumeWritten: gone.ok, resumeRefusal: goneDetail, resumeSearched: [dir] }).reason))],
+        [false, null, true]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // WHAT THIS TRAVELS: a name and a reason. Another lane's sheet is never read or quoted, so the
+  // type carries no content field and the match is anchored on the asking seat's own nick.
+  check("#46 the detail is a NAME and a REASON and nothing else (no content field exists to leak)",
+    Object.keys(stale).sort(), ["name", "reason"]);
+  check("#46 wiring (a grep, labelled as one): both doors hand the scan's own verdict, not a literal",
+    [(indexCode.match(/resumeRefusal: handoffRefusal\(\)/g) || []).length], [2]);
+  check("#46 wiring NEGATIVE CONTROL: no call site passes a hardcoded detail",
+    /resumeRefusal: (?!handoffRefusal\(\))/.test(indexCode), false);
+}
 
 // --- SECTION E: site-wide auto-renew (a seat may renew ITSELF; the policy is set once for the venue) --
 check("bool slot: true word", parseBoolSlot("true"), true);
@@ -1508,8 +1619,10 @@ check("#10 the registrar is DEFINED exactly once", (index.match(/const watchSend
 // (ONE registrar, called at every publish site); only the number of sites moved, and it moved because
 // the shipped shape did. MEASURED, not assumed: `/watchSend\(/` returns 6 and all 6 are CALLS — the
 // definition is spelled `const watchSend = (`, which that pattern does not match.
-check("#10 and it is CALLED at all six publish sites (room leaf, room flat, control request, receipt board, admin outcome, the awaited lead hold)",
-  (index.match(/watchSend\(/g) || []).length, 6);
+// #44 moved this number and the cell says so: the awaited lead hold was the sixth site, and R-3007
+// removed that publish. Five remain — one per shipping path — and the census is the invariant.
+check("#10 and it is CALLED at all five remaining publish sites (room leaf, room flat, control request, receipt board, admin outcome)",
+  (index.match(/watchSend\(/g) || []).length, 5);
 check("#10 NEGATIVE: no site hand-rolls the watch — `watchAck(ackWatch` exists only inside the registrar",
   (index.match(/watchAck\(ackWatch/g) || []).length, 1);
 // iid 21 finding 1: the two room sites gained the publish's OWN id, because `chat/<room>`

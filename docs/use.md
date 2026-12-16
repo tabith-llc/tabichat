@@ -173,40 +173,21 @@ than "not authorized", and why `LANE_ADMIN_SHUTDOWN` stays off by default.
 Broker
 authentication is a separate, held item.
 
-**A renewed LEAD seat is a special case, and the mechanism handles it.** When
-the seat being
-renewed has `MQTT_NICK` equal to `MQTT_LEAD_NICK`, the `/renew` handler first
-publishes a steered,
-room-wide hold — on the lane's own `MQTT_LEAD_NICK` value, whatever that is:
+**A renewed seat publishes nothing room-wide, and that is deliberate.** Fleet law `R-3007` retired
+the room-wide comms-state line: no hold at refresh, no restore at wake, from any door. The reason is
+cost and obedience in one — the line lands in every lane's context and is paid for by every seat,
+and no seat that loads the law obeys it. A verdict addressed to the lead nick travels whether or not
+anybody announces the seat's return: the broker holds it, and the refreshed seat's inbox carries it.
 
-```
-<lead-nick> refreshing — hold all comms to <lead-nick> until the restore line lands. Work does NOT
-stop: keep executing and keep landing reports.
-```
+So a renewed **lead** is told to read its handoff, read the report directory, and re-ship every
+dispatch that has an ack and no report; a renewed **worker** is told to read its handoff and do what
+that sheet says — finish the act it marks as still running and land its report, or, when the sheet
+names nothing outstanding, post one line and hold. Neither is told to publish anything to the room.
 
-The hold exists because a coordinating seat that vanishes quietly costs the
-fleet finished work:
-lanes address the lead nick, and a verdict filed by nobody is a closed leg with
-a report on disk. It
-lives in code rather than in a seat contract because the contract version was a
-promise, and promises
-of that shape have been broken on the record. It covers `/renew` from **every**
-door. It does **not**
-cover a human typing `/new` — that path never enters this handler, so a planned
-refresh still needs
-the broadcast by hand, and it needs the restore line by hand too: nothing in
-this repository times a
-hold out or publishes the restore for you.
-
-The wake line differs by role for the same reason: a renewed **lead** is told
-its first act is the
-restore line (lanes may be holding verdicts), then to read its handoff and
-re-ship anything acked but
-unreported; a renewed **worker** is told to read its handoff and do what that sheet
-says: finish the act it marks as still running and land its report, or — when the
-sheet names nothing outstanding — post one line and
-hold. It
-publishes nothing room-wide, because one lane's restart is not a fleet event.
+What the product still does with these words is the INBOUND half only: a line already in the wild
+carrying a hold or a restore is still recognised as a control order and ordered against its peers
+(`laneadmin.ts:controlChannelOf`). Removing the emit did not relax the parser, and a parser that
+matched nothing would pass the emit cells while failing that one.
 
 **A renewed seat is a blank seat, and the handoff file is the whole recovery
 of it.** A seat that wakes from a renew knows nothing but its RESUME file, so the

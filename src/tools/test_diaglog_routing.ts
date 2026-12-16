@@ -487,8 +487,10 @@ const indexSrc = read("index.ts");
   // runAdmin (so a remote requester's pre-check names the refusal) and the renew handler (so the
   // queued duplicate is refused loudly, at the UI and in diag). Both are "warning"-level, which the
   // error-level cell below pins at zero, so the census moved with the sanctioned sites, not around them.
+  // 46 -> 44 at #44: the retired lead hold took its two prints with it (published / NOT published).
+  // The census moves DOWN when sanctioned sites go away, and this comment is where that is written.
   const ui = (indexSrc.match(/\.ui\.notify\(/g) ?? []).length;
-  check(`no new ui.notify site: the shipped file still holds ${ui} of them`, ui, 46);
+  check(`no new ui.notify site: the shipped file still holds ${ui} of them`, ui, 44);
   const errUi = (indexSrc.match(/\.ui\.notify\([^)\n]*"error"/g) ?? []).length;
   check(`...and none of them is an error-level print outside the entry (derived: ${errUi})`, errUi, 0);
 }
