@@ -108,6 +108,7 @@ import { ackTopic, authorVerdict } from "../extensions/tabichat/roommsg.ts";
 
 let failed = 0;
 let okCount = 0;
+let notRun = 0;
 const check = (name: string, got: unknown, want: unknown) => {
   const g = JSON.stringify(got);
   const w = JSON.stringify(want);
@@ -1608,13 +1609,51 @@ check("#10 and the block stays tiny, so a future edit cannot quietly grow a hot 
 console.log("\n== 496 AC4: decision surface vs the base commit, with a seeded widening ==");
 ac4Cell: {
   const { execFileSync } = await import("node:child_process");
-  // The pin MUST be a commit reachable from BOTH published faces (dev and main) — a history
-  // rewrite deletes anything else, and a gate whose base lives only in a stale local venue is
-  // green for the venue and red for every fresh clone.
-  const BASE_REF = process.env.TABICHAT_AC4_BASE ?? "d11cf3040a896ef2a74b4685156daed7991197f9";
+  // #57: the pin is a PUBLISHED TAG NAME, not a sha. Tags are artifacts the release face owns:
+  // every clone ships them (0.1.0 upward are published on every face), a name cannot be orphaned
+  // by a lineage move, and the 0.1.2 peel is an ancestor of BOTH published faces — the
+  // reachability this block has always demanded of its base. The sha this line used to carry
+  // resolved on the predecessor host's dev line only, so a clean clone refused before staging
+  // (#57's repro), and blaming "a history rewrite" was wrong for a clone that never held the
+  // object. TABICHAT_AC4_BASE still overrides for a deliberate local base.
+  const BASE_TAG = "0.1.2";
+  const BASE_REF = process.env.TABICHAT_AC4_BASE ?? BASE_TAG;
+  const REPO = join(SRC, "../..");
+  const resolveBase = (ref: string) => {
+    try { return execFileSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { encoding: "utf8", cwd: REPO }).trim(); }
+    catch { return ""; }
+  };
+  // Paired negative (root §2): a dead ref must resolve to NOTHING — the refusal shape tested as a
+  // refusal, so the loud path below is proven to have something real to catch.
+  check("AC4 NEGATIVE: a dead ref resolves to nothing, which is what makes the NOT RUN path real", resolveBase("0000000000000000000000000000000000000000"), "");
+  check("AC4 the shipped tag pin resolves in THIS clone", resolveBase(BASE_REF) !== "", true);
+  // #57 FIX-3 shape: where this clone carries a main ref, the pin must be an ancestor of it — the
+  // "reachable from the published faces" claim tested where it CAN be tested. With no main ref in
+  // the clone there is nothing to judge against, and the honest answer is a named NOT RUN, not a
+  // silent pass.
+  {
+    let mainRef = "";
+    for (const cand of ["origin/main", "refs/remotes/origin/main", "colorado/main"]) {
+      try { execFileSync("git", ["rev-parse", "--verify", "--quiet", cand], { encoding: "utf8", cwd: REPO }); mainRef = cand; break; }
+      catch { /* next candidate */ }
+    }
+    if (mainRef) {
+      let anc = false;
+      try { execFileSync("git", ["merge-base", "--is-ancestor", `${BASE_REF}^{commit}`, mainRef], { cwd: REPO }); anc = true; }
+      catch { anc = false; }
+      check(`AC4 the pin is an ancestor of ${mainRef} — the reachability claim, tested`, anc, true);
+    } else {
+      notRun++;
+      console.log(`NOT RUN 496 AC4 main-reachability: this clone carries no origin/main or colorado/main ref to judge the pin against — fetch one and rerun; the grid below still ran`);
+    }
+  }
   // Resolve the pin BEFORE mk(): an unreachable base must name itself, not die in a git 128 stack.
-  const ac4Pin = (() => { try { return execFileSync("git", ["rev-parse", "--verify", "--quiet", `${BASE_REF}^{commit}`], { encoding: "utf8", cwd: join(SRC, "../..") }).trim(); } catch { return ""; } })();
-  if (!ac4Pin) { console.log(`FAIL 496 AC4: the pinned base commit ${BASE_REF} is not reachable from this clone — a history rewrite moved it; re-derive the face and update this line`); process.exitCode = 1; break ac4Cell; }
+  const ac4Pin = resolveBase(BASE_REF);
+  if (!ac4Pin) {
+    notRun++;
+    console.log(`NOT RUN 496 AC4: the pinned base ${BASE_REF} (TABICHAT_AC4_BASE=${process.env.TABICHAT_AC4_BASE ?? "unset"}) does not resolve in this clone — this clone never carried the lineage, so no rewrite removed it. Two options: set TABICHAT_AC4_BASE=<sha> that resolves here, or fetch the lineage carrying tag ${BASE_TAG}.`);
+    break ac4Cell;
+  }
   // The base copy must sit BESIDE the modules it imports: `laneadmin.ts` imports ./mention.ts,
   // ./ctxwarn.ts and ./roommsg.ts by relative path, so a lone file dropped in /tmp dies with
   // "Cannot find module './mention.ts'" — which is an instrument fault wearing a verdict, the rc-128
@@ -2234,6 +2273,11 @@ console.log("\n== iid 17: the age rule, its one support, and the plant that prov
 console.log();
 if (failed) {
   console.log(`${failed} check(s) FAILED`);
+  process.exitCode = 1;
+} else if (notRun) {
+  // #57's words-vs-code class, closed at the summary: an unjudged cell is not a passed one, and
+  // "all checks pass" over a non-zero rc is the disagreement this block exists to prevent.
+  console.log(`${notRun} cell(s) NOT RUN — the gate did not fully run; rc is non-zero because unjudged is not passed`);
   process.exitCode = 1;
 } else {
   console.log(`all checks pass (${okCount} cells)`);
