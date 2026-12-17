@@ -76,6 +76,54 @@ export const MAX_REQUEST_LINES = 5000;
 /** Provider error text is short; cap it anyway so a dump cannot become a blob. */
 export const ERROR_TEXT_MAX = 300;
 
+/**
+ * tabichat#25 — THE STRIKE WINDOW. Ten seconds is the row's own figure: two provider deaths inside
+ * that span are one episode, not two independent bad turns, and an episode is what distinguishes "this
+ * prompt was unlucky" from "this lane is stuck against the provider".
+ *
+ * PURE AND EXPORTED, because the counting has to be provable without a live provider: the gate drives
+ * these with planted timestamps instead of waiting for two real 400s. Nothing here reads request bytes,
+ * writes payload text, or opens a channel — the declined raw-payload variant stays declined.
+ */
+export const STRIKE_WINDOW_MS = 10_000;
+
+export interface StrikeState {
+	/** when the previous death landed, in epoch ms; null before the first */
+	lastDeathAtMs: number | null;
+	/** deaths counted inside the current window */
+	strikes: number;
+}
+
+export const newStrikeState = (): StrikeState => ({ lastDeathAtMs: null, strikes: 0 });
+
+export interface StrikeNote {
+	/** TRUE only on the death that completes the pair — the second one inside the window */
+	fires: boolean;
+	/** deaths in the window AFTER this one was counted */
+	strikes: number;
+	/** ms between this death and the previous one, or null when the window was empty */
+	gapMs: number | null;
+}
+
+/**
+ * Count one death. A death arriving after the window OPENS A NEW COUNT rather than adding to the old
+ * one, which is the half that matters: ten minutes apart are two episodes, and treating them as one
+ * would fire on every unlucky afternoon. The pair fires exactly once — on the second death — and the
+ * third death inside the same open window reports `fires:false` with `strikes:3`, so a caller can see
+ * an episode growing without being told about it repeatedly.
+ */
+export function noteStrike(s: StrikeState, nowMs: number, windowMs: number = STRIKE_WINDOW_MS): StrikeNote {
+	const prev = s.lastDeathAtMs;
+	const gapMs = prev === null ? null : nowMs - prev;
+	if (gapMs !== null && gapMs <= windowMs) {
+		s.strikes += 1;
+	} else {
+		s.strikes = 1;
+	}
+	s.lastDeathAtMs = nowMs;
+	return { fires: s.strikes === 2, strikes: s.strikes, gapMs };
+}
+
 const REQUESTS_LOG = "requests.log";
 const EVENTS_LOG = "events.jsonl";
 const REVIVALS_LOG = "revivals.log";
@@ -387,6 +435,29 @@ export function writeErrorMeta(args: ErrorMetaInput): Record<string, unknown> | 
 	return meta;
 }
 
+const STRIKES_LOG = "strikes.log";
+
+/**
+ * One line per counted death: the session, the gap to the previous one, and whether THIS death closed
+ * the pair. Same survival rules as every other artifact here — metadata only, silent, and a write that
+ * fails is swallowed rather than allowed to disturb a live lane.
+ *
+ * This is a RECORD, not a trigger: nothing in this file calls a restart script or opens a channel, and
+ * the harness-side wiring belongs to whoever owns `index.ts` next. What ships here is the count plus
+ * its proof, so the decision the row asks for can be made from data instead of from a hunch.
+ */
+export function appendStrikeLog(sessionId: string, note: StrikeNote): void {
+	const path = logPath(STRIKES_LOG);
+	appendMeta(path, {
+		ts_utc: new Date().toISOString(),
+		session_id: sessionId,
+		gap_ms: note.gapMs,
+		strikes: note.strikes,
+		fires: note.fires,
+		window_ms: STRIKE_WINDOW_MS,
+	});
+}
+
 /** Append one revival line: session id and a count, nothing else. */
 export function appendRevival(sessionId: string, capturedFailures: number): void {
 	ensureMetaDir();
@@ -401,6 +472,8 @@ export function appendRevival(sessionId: string, capturedFailures: number): void
 }
 
 interface SessionState {
+	/** tabichat#25 — where this session's death count lives, so the count survives per session */
+	strikes: StrikeState;
 	seq: number;
 	lastPayloadStats: ReturnType<typeof requestStats> | null;
 	lastRequestAt: number | null;
@@ -416,6 +489,7 @@ interface SessionState {
 
 function newState(): SessionState {
 	return {
+		strikes: newStrikeState(),
 		seq: 0,
 		lastPayloadStats: null,
 		lastRequestAt: null,
@@ -467,6 +541,11 @@ export default function (pi: ExtensionAPI) {
 		if (wrote) {
 			s.capturedFailures += 1;
 			s.capturedThisTurn = true;
+			// tabichat#25 — count the death against the window. Recorded whether or not it fires: the
+			// pair is only meaningful if the first half is kept, and a count that starts at the second
+			// death could never tell an episode from a coincidence.
+			const note = noteStrike(s.strikes, now);
+			appendStrikeLog(id, note);
 		}
 	};
 
