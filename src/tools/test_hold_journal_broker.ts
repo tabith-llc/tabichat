@@ -7,8 +7,10 @@
  * builds its lead hold crosses a REAL broker, is heard by a REAL peer, and comes back to its own
  * publisher with the id the ack watch is keyed on — so the watch that leg 1123 arms on the hold is
  * settled by that echo and never ages out as a false alarm about a line every peer read.
- *   bun src/tools/test_hold_journal_broker.ts      (exit 1 on a failure; rc 0 with NOT RUN when the
- *   fixture cannot start — no docker on a host is a host shape, never a product verdict)
+ *   bun src/tools/test_hold_journal_broker.ts      (exit 1 on a failure; a run that could NOT happen
+ *   also exits 1, after printing why — the law `deploy-tabichat.sh --physical` states for every member
+ *   here, so "NOT RUN" can never be read as a pass. No docker on a host is a host shape, never a
+ *   product verdict)
  *
  * WHY THIS FILE SITS BESIDE tools/test_hold_journal.ts rather than replacing it. The two measure
  * different halves of one claim, and neither can see the other's:
@@ -78,8 +80,9 @@ if (!up.includes("FIXTURE_PORT=")) {
   console.log("NOT RUN — the phase-1 fixture did not start, so no broker cell was executed. Its words:");
   console.log(up);
   // NOT RUN is not a pass and not a failure of the product: it says the host has no docker or the
-  // image could not be pulled. Exit 0 because `--physical` treats an unavailable host as a skip it has
-  // already printed, exactly as the sibling physical gates do.
+  // image could not be pulled. The stop below is what sets the status, and non-zero is the point:
+  // `--physical` requires each member to exit NON-ZERO when it could not run. The `exitCode` line
+  // under it is overwritten by the throw and kept only as the file's stated intent.
   process.exitCode = 0;
   throw new Error("STOP-NOT-RUN");
 }
