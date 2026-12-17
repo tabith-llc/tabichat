@@ -451,6 +451,13 @@ export const makeLossTeller = (budget: number, redact: (s: string) => string): L
 };
 
 export default function (pi: ExtensionAPI) {
+  // version read once at load; used by the startup tell and /version
+  let _extVersion = "unknown";
+  try {
+    const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf-8"));
+    _extVersion = pkg.version ?? "unknown";
+  } catch { /* cosmetic */ }
+
   // declared first: the tool descriptions below are built at setup time
   const BUFFER_MAX = 50;
   const nick = process.env.MQTT_NICK ?? "bot";
@@ -2093,6 +2100,7 @@ export default function (pi: ExtensionAPI) {
     // lane's own room nick in the footer (key sorts between "fs-gate" and "upstream"), set
     // before the client guard so a session restart inside the same process re-labels it.
     ctx.ui.setStatus("nick", `@${nick}`);
+    ctx.ui.notify(`[tabichat] v${_extVersion} loaded — /tabichat-version to check anytime`, "info");
     // Auto-renew policy, resolved per session (see the layer comment at setup for why it is here and
     // not at the factory). Stated once, with the layer that answered, because a seat that renews
     // itself must be explainable: "who turned this on" is the first question a surprised owner asks.
@@ -3661,6 +3669,13 @@ export default function (pi: ExtensionAPI) {
           (brokerRefusal !== "" ? ` — REFUSING: ${brokerRefusal}` : ""),
         "info",
       );
+    },
+  });
+
+  pi.registerCommand("tabichat-version", {
+    description: "show this seat's tabichat extension version",
+    handler: async (_args, ctx) => {
+      ctx.ui.notify(`[tabichat] v${_extVersion}`, "info");
     },
   });
 
