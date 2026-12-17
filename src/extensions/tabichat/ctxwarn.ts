@@ -810,6 +810,38 @@ export const freshSessionDue = (
   return lastWarnPct < 0 || s.percent >= lastWarnPct + REWARN_STEP_PCT;
 };
 
+/**
+ * tabichat#34 — THE VERDICT A PRINTED LINE MAY CLAIM, AS A FUNCTION OF WHAT IT PRINTS.
+ *
+ * The advisory defect this answers: two consecutive prints on one declared window gave OPPOSITE
+ * verdicts as tokens rose (the ticket's §1 pair: 404,884 printing DUE, 409,642 printing not-due,
+ * both above the stated absolute face), because the shipped pair takes re-warn HISTORY
+ * (`lastWarnPct` / `lastWarnTokens`) into the verdict itself — state a later call cannot see and a
+ * reader cannot re-derive from the line. Cadence belongs to the speaking path; the VERDICT must not:
+ * this function has no history parameter at all, so same inputs, same verdict, ALWAYS, and a reader
+ * holding only the printed percent, tokens, window and thresholds can re-derive it (AC3).
+ *
+ * Both rules are mirrored exactly minus the latch: the percent rule fires at or over `warnPct`
+ * (same null-guard shape as `freshSessionDue`), the absolute rule at or over
+ * `ctxEffectiveFloor(contextWindow, thresholdTokens, warnPct)` (same band derivation, same
+ * "unknown is not due" guard as `absoluteSessionDue`). The trigger names WHICH printed rule spoke,
+ * so the line and the verdict cannot blur them. Nothing here widens a threshold or softens a word:
+ * the numbers decide, and the decision depends on nothing else.
+ */
+export const printedAdvisoryVerdict = (o: {
+  tokens: number | null;
+  percent: number | null;
+  contextWindow: number;
+  warnPct: number;
+  thresholdTokens: number;
+}): { due: boolean; trigger: CtxTrigger | null } => {
+  const pctDue =
+    o.percent !== null && o.tokens !== null && o.contextWindow > 0 && o.percent >= o.warnPct;
+  const floor = ctxEffectiveFloor(o.contextWindow, o.thresholdTokens, o.warnPct);
+  const tokDue = floor > 0 && o.tokens !== null && o.tokens >= floor;
+  return { due: pctDue || tokDue, trigger: pctDue ? "percent" : tokDue ? "tokens" : null };
+};
+
 /** Footer text: always honest, including when the number is unavailable. */
 export const ctxStatusText = (s: CtxSample | null): string =>
   s === null || s.percent === null
