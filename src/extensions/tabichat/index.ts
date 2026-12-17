@@ -2195,8 +2195,10 @@ export default function (pi: ExtensionAPI) {
     // broker do the enforcing: a second CONNECT on the same id takes the session over and closes
     // THIS socket with a server DISCONNECT 0x8E "Session taken over" — measured on the real door at
     // 96d91077 (report §1). `mqtt.js` emits `disconnect` ONLY for a server-sent DISCONNECT
-    // (handlers/index.js:82), and this seat always speaks v5 (`protocolVersion: 5` above, and
-    // `test_retention.ts` pins that a broker refusing v5 never falls back), so a 3.1.1 close-after-
+    // (handlers/index.js:82), and this seat always speaks v5 — the connect option above carries it,
+    // and `test_retention.ts` pins that a broker refusing v5 never falls back (this comment once
+    // quoted the option literally, which the pin's own count read as a second request site), so a
+    // 3.1.1 close-after-
     // accept cannot reach this arm at all. `mqtt.js` reconnects one second after ANY close by
     // default, and a reconnecting loser would take the id straight back off the winner — two windows
     // ping-ponging the room forever is worse than the disease this rule closes. So this reason code
