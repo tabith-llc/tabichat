@@ -1289,6 +1289,38 @@ export const autoRenewVerdict = (opts: {
   }
   return { ok: true };
 };
+
+/**
+ * iid 48 — whether a HELD auto-renew verdict also goes to the room, not only to the stalled
+ * seat's own terminal.
+ *
+ * The held state is one the room acts on: a seat whose per-boot allowance is spent and a seat
+ * ignoring its own policy look identical from outside, and the lead — who must choose between
+ * the two answers — reads the room, not the seat's terminal. The success branch has always
+ * published; this predicate governs the held branch alone, and only whether to publish on THIS
+ * tick.
+ *
+ * Every conjunct is a refusal to publish, and the truth table is tested in
+ * tools/test_laneadmin.ts: not armed, already renewed this boot, no reading yet, under the
+ * floor, a verdict that PASSED, or this boot already published for this seat — any one keeps
+ * the line terminal-only. Once per boot per seat is the ceiling: a held state persists across
+ * ticks, and the same room line unbounded is noise, not signal.
+ */
+export const autoRenewHeldFleetLine = (opts: {
+  armed: boolean;
+  renewedThisBoot: boolean;
+  percent: number | null;
+  floorPct: number;
+  verdictOk: boolean;
+  heldPublishedThisBoot: boolean;
+}): boolean =>
+  opts.armed &&
+  !opts.renewedThisBoot &&
+  opts.percent !== null &&
+  Number.isFinite(opts.percent) &&
+  opts.percent >= opts.floorPct &&
+  !opts.verdictOk &&
+  !opts.heldPublishedThisBoot;
 /**
  * THE WAKE ACT, factored out so it can be EXECUTED by the gate instead of grepped for.
  *

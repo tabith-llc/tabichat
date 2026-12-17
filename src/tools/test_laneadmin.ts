@@ -68,6 +68,7 @@ import {
   resolveAutoRenew,
   resolveAutoRenewLayered,
   autoRenewVerdict,
+  autoRenewHeldFleetLine,
   renewInFlightRefusal,
   RENEW_INFLIGHT_MAX_MS,
   renewSettledRefusal,
@@ -761,6 +762,18 @@ check("the floor refusal says WHY a cheap renew is not free", autoRenewVerdict({
 check("exactly AT the floor is over it (boundary, not vibe)", autoRenewVerdict({ ...AR_BASE, percent: 75, floorPct: 75 }), { ok: true });
 check("no handoff = refuse, even armed and over floor", autoRenewVerdict({ ...AR_BASE, resumeWritten: false }).ok, false);
 check("the handoff refusal says what would be lost", autoRenewVerdict({ ...AR_BASE, resumeWritten: false }).reason.includes("erase"), true);
+
+// iid 48 — the held verdict's room-visibility predicate: when does the held state reach the room,
+// not only the seat's terminal. Positive plus every conjunct's paired negative, and the boundary.
+const HELD_BASE = { armed: true, renewedThisBoot: false, percent: 80, floorPct: 75, verdictOk: false, heldPublishedThisBoot: false };
+check("held + at floor + first time = the room sees it", autoRenewHeldFleetLine(HELD_BASE), true);
+check("exactly AT the floor still publishes (boundary, same edge as the verdict)", autoRenewHeldFleetLine({ ...HELD_BASE, percent: 75 }), true);
+check("NEGATIVE: under the floor publishes nothing", autoRenewHeldFleetLine({ ...HELD_BASE, percent: 74 }), false);
+check("NEGATIVE: not armed publishes nothing", autoRenewHeldFleetLine({ ...HELD_BASE, armed: false }), false);
+check("NEGATIVE: already renewed this boot publishes nothing", autoRenewHeldFleetLine({ ...HELD_BASE, renewedThisBoot: true }), false);
+check("NEGATIVE: no reading yet publishes nothing", autoRenewHeldFleetLine({ ...HELD_BASE, percent: null }), false);
+check("NEGATIVE: a verdict that PASSED publishes nothing — the success branch owns that line", autoRenewHeldFleetLine({ ...HELD_BASE, verdictOk: true }), false);
+check("NEGATIVE: already published this boot publishes nothing — once per boot per seat is the ceiling", autoRenewHeldFleetLine({ ...HELD_BASE, heldPublishedThisBoot: true }), false);
 check("second time this boot = refuse (no renew loop)", autoRenewVerdict({ ...AR_BASE, renewedThisBoot: true }).ok, false);
 check("the loop refusal names the cap", autoRenewVerdict({ ...AR_BASE, renewedThisBoot: true }).reason.includes("once this boot"), true);
 check("no context reading yet = refuse", autoRenewVerdict({ ...AR_BASE, percent: null }).ok, false);
