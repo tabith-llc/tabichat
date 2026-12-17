@@ -115,6 +115,7 @@ import {
   resolveAutoRenewLayered,
   autoRenewVerdict,
   autoRenewHeldFleetLine,
+  autoRenewHeldRoomLine,
   renewInFlightRefusal,
   renewSettledRefusal,
   controlChannelOf,
@@ -2902,11 +2903,12 @@ export default function (pi: ExtensionAPI) {
       })
     ) {
       HELD_PUBLISHED.add(nick);
+      // iid 48 forward-fix: the ADDRESSEE list comes from the same call the FORCED HANDOFF line makes
+      // (`ctxWarnTargets(nick, OWNER_NICK)` via laneadmin.ts:autoRenewHeldRoomLine), so this line and
+      // its two siblings cannot drift apart again. The first shipped version spelled `@lead` inline.
       publishRoom({
         nick,
-        message:
-          `@${LEAD_NICK} ${nick} auto-renew HELD at ${Math.floor(s.percent ?? 0)}% — ${arv.reason}. ` +
-          `Room-visible so a spent allowance is not read as an ignored policy; the admin renew route still answers.`,
+        message: autoRenewHeldRoomLine({ nick, ownerNick: OWNER_NICK, percent: s.percent ?? null, reason: arv.reason }),
         id: msgId(nick, ++msgSeq, BOOT),
         ts: Date.now(),
       });
