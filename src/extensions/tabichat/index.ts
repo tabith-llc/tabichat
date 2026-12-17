@@ -724,7 +724,13 @@ export default function (pi: ExtensionAPI) {
    * reported as either verdict. `off` names WHICH of the three this seat is in, because the sentence
    * a lane reads must not blame `MQTT_ACK_WATCH_MS=0` on a host whose knob is 3000 (finding 3).
    */
-  const awaitDelivery = async (topic: string, id = ""): Promise<Delivery> => {
+  // tabichat#10 — the id parameter has NO default any more, and that is the structural half of this
+  // row's fix. A defaulted argument is what let a caller ask about a publish it never registered for:
+  // `ackWatchKey` then falls back to the TOPIC, the pending list holds ids, nothing matches, and
+  // `deliveryVerdict` answers CONFIRMED off an empty registry — measured as "received the publish back
+  // in 0ms" for a write still outstanding. Making the argument required turns that mistake into a
+  // compile error rather than a false success on the one sentence this row exists to make truthful.
+  const awaitDelivery = async (topic: string, id: string): Promise<Delivery> => {
     const t0 = Date.now();
     if (!topic) return { state: "not-sent", waitedMs: 0 };
     if (!ACK_WATCH_MS) return { state: "watch-off", waitedMs: 0, off: "knob" };
@@ -1787,6 +1793,76 @@ export default function (pi: ExtensionAPI) {
     afterRoomSend();
     return `chat/${room}`;
   };
+  /**
+   * tabichat#10 — THE SENTENCE A CALLER MAY HONESTLY WRITE ABOUT A PUBLISH IT JUST MADE.
+   *
+   * Why this takes the id as its OWN required argument, and why a blank one cannot buy an answer:
+   * `ackWatchKey` falls back to the TOPIC when a publish has no id (`roommsg.ts`, and its own comment
+   * says so), while every REGISTRATION carries the id the payload minted. Ask with a topic-shaped key
+   * and the pending list holds nothing matching, the miss set holds nothing matching, and
+   * `deliveryVerdict` therefore answers CONFIRMED off an empty registry — measured, not inferred:
+   * registering `nick-1-abc` and asking with `""` prints "received the publish back in 0ms (the broker
+   * carried it)" for a write that is still outstanding. That is a false success on the one channel
+   * this row exists to make truthful, so the degeneracy is closed HERE rather than hoped away: no id,
+   * no verdict, and the caller gets the sentence that admits it cannot know. TypeScript enforces the
+   * first half (the parameter has no default, so omitting it does not compile); the second half is the
+   * runtime refusal below, and a gate cell drives both.
+   *
+   * The wait is bounded by the knob the alarm already uses and ends early on a delivered publish, whose
+   * echo settles the watch — so this adds latency only where something was actually lost.
+   */
+  const sendClaim = async (topicUsed: string, id: string): Promise<string> => {
+    if (!topicUsed) return deliveryClause({ state: "not-sent", waitedMs: 0 }, ACK_WATCH_MS);
+    if (!id.trim()) {
+      // An unkeyed publish cannot be proven either way, and guessing "carried" is the defect. The
+      // pessimistic word is the honest one, and it says WHY instead of blaming the broker.
+      return "delivery: UNKNOWN — this publish carried no id, so no watch entry can vouch for it; " +
+        "assume the room did NOT get this line and re-post it comparing ids";
+    }
+    return deliveryClause(await awaitDelivery(topicUsed, id), ACK_WATCH_MS);
+  };
+
+  /**
+   * The same answer taken WITHOUT holding up the caller. These sites sit on paths where a pause has a
+   * cost of its own — a blocked tool call, an end-of-turn sweep — so they hand the sentence over when
+   * the watch answers instead of waiting for it. `/say` and the `chat_post` result DO wait: there the
+   * human is looking at the screen and the answer IS the result. One knob bounds both.
+   */
+  const claimAfter = (
+    ctx: ExtensionContext | null,
+    topicUsed: string,
+    id: string,
+    label: string,
+    level: string,
+  ): void => {
+    void sendClaim(topicUsed, id).then(
+      (clause) => notifySafely(ctx, `[tabichat] ${label}: ${clause}`, level),
+      () => { /* the claim itself must never become the fault it is reporting */ },
+    );
+  };
+
+  /**
+   * Publish ONE room line and claim what came back, in one call — the shape every claiming site now
+   * uses. The id is minted HERE and handed to both halves, so a caller cannot publish under one id and
+   * then ask the watch about another (or about none): that mismatch is what printed a false success on
+   * the first attempt at this row, because `ackWatchKey` falls back to the TOPIC for an id-less query
+   * while the registry holds ids, and an empty match reads as "carried".
+   *
+   * Returns nothing on purpose. A caller that wanted the verdict would start making decisions about
+   * delivery, and delivery decisions belong to the sentence, not to the code around it.
+   */
+  const claimRoomLine = (
+    ctx: ExtensionContext | null,
+    message: string,
+    label: string,
+    level: string,
+  ): void => {
+    if (!client || !room) return;
+    const lineId = msgId(nick, ++msgSeq, BOOT);
+    const lineTopic = publishRoom({ nick, message, id: lineId, ts: Date.now() });
+    claimAfter(ctx, lineTopic, lineId, label, level);
+  };
+
   /** Publish to the control topic — machinery, never shown as chat. */
   const publishCtl = (payload: unknown) => {
     if (!room || !client) return;
@@ -2902,7 +2978,12 @@ export default function (pi: ExtensionAPI) {
         "warning",
       );
       if (client && room) {
-        publishRoom({ nick, message: line, id: msgId(nick, ++msgSeq, BOOT), ts: Date.now() });
+        const forcedId = msgId(nick, ++msgSeq, BOOT);
+        const forcedTopic = publishRoom({ nick, message: line, id: forcedId, ts: Date.now() });
+        // #10: silence after this used to read as "the room has it". The instruction above is about THIS
+        // seat's sheet and stays verbatim; what is added is the one fact the caller never had — whether
+        // the broker carried the room copy. Bounded by ACK_WATCH_MS, and short on a delivered publish.
+        claimAfter(ctx, forcedTopic, forcedId, "forced-handoff room line", "warning");
       } else {
         ctx.ui.notify("[tabichat][ctx] forced handoff armed; no room connection, so nothing was posted", "warning");
       }
@@ -2944,16 +3025,13 @@ export default function (pi: ExtensionAPI) {
           `${doorNote} — dispatching ${RENEW_COMMAND} (one per boot)`,
         "warning",
       );
-      if (client && room) {
-        publishRoom({
-          nick,
-          message:
-            `@${LEAD_NICK} @${OWNER_NICK} ${nick} auto-renewing at ${Math.floor(s.percent ?? 0)}% — ${doorNote}; ` +
-            `this seat will wake fresh and will be told its handoff path. Nothing was asked of anyone.`,
-          id: msgId(nick, ++msgSeq, BOOT),
-          ts: Date.now(),
-        });
-      }
+      claimRoomLine(
+        ctx,
+        `@${LEAD_NICK} @${OWNER_NICK} ${nick} auto-renewing at ${Math.floor(s.percent ?? 0)}% — ${doorNote}; ` +
+          `this seat will wake fresh and will be told its handoff path. Nothing was asked of anyone.`,
+        "auto-renew announcement to the room",
+        "warning",
+      );
       await runAdmin("renew", "auto-renew", ctx);
       return;
     }
@@ -2982,12 +3060,18 @@ export default function (pi: ExtensionAPI) {
       // iid 48 forward-fix: the ADDRESSEE list comes from the same call the FORCED HANDOFF line makes
       // (`ctxWarnTargets(nick, OWNER_NICK)` via laneadmin.ts:autoRenewHeldRoomLine), so this line and
       // its two siblings cannot drift apart again. The first shipped version spelled `@lead` inline.
-      publishRoom({
-        nick,
-        message: autoRenewHeldRoomLine({ nick, ownerNick: OWNER_NICK, percent: s.percent ?? null, reason: arv.reason }),
-        id: msgId(nick, ++msgSeq, BOOT),
-        ts: Date.now(),
-      });
+      if (client && room) {
+        const heldId = msgId(nick, ++msgSeq, BOOT);
+        const heldTopic = publishRoom({
+          nick,
+          message: autoRenewHeldRoomLine({ nick, ownerNick: OWNER_NICK, percent: s.percent ?? null, reason: arv.reason }),
+          id: heldId,
+          ts: Date.now(),
+        });
+        // #10: a held verdict is the one line whose absence is misread as a policy choice, because the
+        // terminal already said HELD. The room half now says whether it arrived.
+        claimAfter(ctx, heldTopic, heldId, "held line to the room", "warning");
+      }
     }
     const pctDue = freshSessionDue(s, CTX_WARN, lastCtxWarn);
     const absDue = absoluteSessionDue(s, CTX_TOKENS, lastCtxWarnTokens, CTX_WARN);
@@ -3002,7 +3086,11 @@ export default function (pi: ExtensionAPI) {
       "warning",
     );
     if (client && room) {
-      publishRoom({ nick, message: line, id: msgId(nick, ++msgSeq, BOOT), ts: Date.now() });
+      const advId = msgId(nick, ++msgSeq, BOOT);
+      const advTopic = publishRoom({ nick, message: line, id: advId, ts: Date.now() });
+      // #10: the advisory above shows in THIS terminal either way; the room copy is the half that can
+      // vanish without a word, so the sentence a lane reads now carries what came back.
+      claimAfter(ctx, advTopic, advId, "advisory room copy", "warning");
     } else {
       ctx.ui.notify("[tabichat][ctx] not in a room — advisory shown in this terminal only", "warning");
     }
@@ -3052,7 +3140,11 @@ export default function (pi: ExtensionAPI) {
       // that a disposed context swallowed is the worst kind of silence.
       notifySafely(ctx, `[tabichat] ${line}`, "error");
       if (client && room) {
-        publishRoom({ nick, message: line, id: msgId(nick, ++msgSeq, BOOT), ts: Date.now() });
+        const giveUpId = msgId(nick, ++msgSeq, BOOT);
+        const giveUpTopic = publishRoom({ nick, message: line, id: giveUpId, ts: Date.now() });
+        // #10: the give-up line is the last thing a stalled lane says about itself, and its record half
+        // is laid down above whatever the broker does. The room half is reported, never assumed.
+        claimAfter(ctx, giveUpTopic, giveUpId, "give-up room copy", "error");
       }
       return undefined; // let this call through: a stalled lane is worse than an un-noted one
     }
@@ -3183,8 +3275,14 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify("[tabichat] /say needs something to say (blank text is not published)", "warning");
         return;
       }
-      publishRoom({ nick, message: text, id: msgId(nick, ++msgSeq, BOOT), ts: Date.now() });
-      ctx.ui.notify(`[tabichat] said ${text.length} chars to ${room}`, "info");
+      const saidId = msgId(nick, ++msgSeq, BOOT);
+      const saidTopic = publishRoom({ nick, message: text, id: saidId, ts: Date.now() });
+      // #10: "said N chars" used to be the whole story, and it was equally true of a line the ACL
+      // dropped. This one WAITS: a person typed it and is looking at the answer.
+      ctx.ui.notify(
+        `[tabichat] said ${text.length} chars to ${room} (id ${saidId}) — ${await sendClaim(saidTopic, saidId)}`,
+        "info",
+      );
     },
   });
 
