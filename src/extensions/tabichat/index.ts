@@ -88,6 +88,7 @@ import {
   DEFAULT_OWNER_NICK,
   LEAD_NICK,
   freshSessionDue,
+  printedAdvisoryVerdict,
   type CtxSample,
   type CtxTrigger,
   RESUME_SCRATCH,
@@ -2667,15 +2668,26 @@ export default function (pi: ExtensionAPI) {
     if (usage.percent === null || usage.tokens === null)
       return `context_usage: unknown until the next model response (window ${usage.contextWindow} declared for ${who}; ${rules})`;
     const s: CtxSample = { tokens: usage.tokens, contextWindow: usage.contextWindow, percent: usage.percent };
-    const pctDue = freshSessionDue(s, CTX_WARN, lastCtxWarn);
-    const absDue = absoluteSessionDue(s, CTX_TOKENS, lastCtxWarnTokens, CTX_WARN);
+    // tabichat#34: the VERDICT is a function of the values printed beside it. printedAdvisoryVerdict
+    // takes NO history parameter, so two consecutive prints on one declared window cannot give
+    // opposite verdicts as tokens rise — the inversion the ticket measured came from the re-warn
+    // latch living inside the verdict. Cadence belongs to the speaking path further down; this tool
+    // answers what THIS sample is against the thresholds THIS line prints, every time.
+    const v = printedAdvisoryVerdict({
+      tokens: s.tokens,
+      percent: s.percent,
+      contextWindow: s.contextWindow,
+      warnPct: CTX_WARN,
+      thresholdTokens: CTX_TOKENS,
+    });
     return (
       `context_usage: ${Math.floor(s.percent)}% = ${s.tokens}/${s.contextWindow} tokens ` +
-      `(window declared for ${who}; ${rules}${lastCtxWarn >= 0 ? `, last advisory ${lastCtxWarn}%` : ""}) — ` +
-      (pctDue || absDue
-        ? `FRESH SESSION DUE (${pctDue ? "percent" : "absolute tokens"}): tell the lead and the owner in one room line`
+      `(window declared for ${who}; ${rules}) — ` +
+      (v.due
+        ? `FRESH SESSION DUE (${v.trigger === "percent" ? "percent" : "absolute tokens"}): tell the lead and the owner in one room line`
         : "no fresh session due") +
-      ` — the window is a DECLARATION in pi's model config, not a measurement of the serving host`
+      ` — the window is a DECLARATION in pi's model config, not a measurement of the serving host; `
+      + `this verdict reads THIS window and nothing else — a surface quoting a different window or face is another instrument's reading, not a correction of this one`
     );
   };
 
