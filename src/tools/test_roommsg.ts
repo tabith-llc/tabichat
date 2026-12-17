@@ -63,6 +63,7 @@ import {
   planInbound,
   postLengthVerdict,
   postMax,
+  POST_MAX_DEFAULT,
   postTooLongNote,
   peerRecordWins,
   peerState,
@@ -798,23 +799,38 @@ check("the ledger is bounded to the cap", noteRoomId(["a", "b", "c"], "d", 3).se
 check("the caller's array is never mutated", (() => { const base = ["a"]; const r = noteRoomId(base, "b"); return JSON.stringify([base, r.seen]); })(), '[["a"],["a","b"]]');
 
 // --- the room-post length cap: the owner's own posts are unlimited, agents are
-// capped, at 1500 first and 2500 now — the refusal behavior is unchanged. Paired halves:
+// capped, at 1500 first, then 2500, then 3000 — the refusal behavior is unchanged. Paired halves:
 // the owner is exempt, a lane is not; the boundary is exact.
 // NOTE for whoever re-pairs these next: the literal 1500s in the recordAck cells above ("replayed",
 // "collapse keeps the newer stamp") are EPOCH-STYLE TIMESTAMPS, not the cap — they are not this rule.
 const longText = (n: number) => "x".repeat(n);
-check("cap default is the shipped number", postMax(undefined), 2500);
-check("cap override parses", postMax("400"), 400);
-check("cap junk keeps the default", postMax("banana"), 2500);
+// The shipped figure is READ from the constant, never restated here: a cell that repeats the number has
+// to be re-derived by hand at every bump, and the bump this leg makes is exactly the case that proves it.
+// What IS pinned is the shape around it — the override wins in BOTH directions, junk falls back, and the
+// two no-cap spellings mean no cap.
+check("cap default is the shipped constant itself", postMax(undefined), POST_MAX_DEFAULT);
+check("and the constant is the figure this release states (3000)", POST_MAX_DEFAULT, 3000);
+check("cap override parses UPWARD past the default", postMax("9000"), 9000);
+check("cap override parses DOWNWARD below the default — a lane asking for less gets less", postMax("400"), 400);
+check("cap junk keeps the default", postMax("banana"), POST_MAX_DEFAULT);
 check("cap 0 means no cap", postLengthVerdict(longText(9000), "lane1", "lane16", postMax("0")).ok, true);
 check("cap negative means no cap", postLengthVerdict(longText(9000), "lane1", "lane16", -1).ok, true);
-check("agent post under the cap is accepted", postLengthVerdict(longText(2499), "lane1", "lane16", 2500).ok, true);
-check("agent post AT the cap is accepted (boundary)", postLengthVerdict(longText(2500), "lane1", "lane16", 2500).ok, true);
-check("agent post one over the cap is refused", postLengthVerdict(longText(2501), "lane1", "lane16", 2500).ok, false);
-check("...and the refusal reports length and cap", postLengthVerdict(longText(2600), "lead-agent", "lane16", 2500), { ok: false, len: 2600, max: 2500 });
-check("NEGATIVE HALF — the owner posts unlimited", postLengthVerdict(longText(50000), "lane16", "lane16", 2500).ok, true);
-check("a lane named like the owner is not exempt by accident", postLengthVerdict(longText(2501), "lane16y", "lane16", postMax(undefined)).ok, false);
-check("no owner nick configured means nobody is exempt", postLengthVerdict(longText(2501), "lane16", "", postMax(undefined)).ok, false);
+// The boundary trio is written against the LIVE constant so it moves with the product instead of
+// contradicting it: 2999/3000/3001 were true of a 2500 cap and would have been wrong the moment it moved.
+check("agent post under the cap is accepted", postLengthVerdict(longText(POST_MAX_DEFAULT - 1), "lane1", "lane16", POST_MAX_DEFAULT).ok, true);
+check("agent post AT the cap is accepted (boundary)", postLengthVerdict(longText(POST_MAX_DEFAULT), "lane1", "lane16", POST_MAX_DEFAULT).ok, true);
+check("agent post one over the cap is refused", postLengthVerdict(longText(POST_MAX_DEFAULT + 1), "lane1", "lane16", POST_MAX_DEFAULT).ok, false);
+check("...and the refusal reports length and cap", postLengthVerdict(longText(POST_MAX_DEFAULT + 600), "lead-agent", "lane16", POST_MAX_DEFAULT), { ok: false, len: POST_MAX_DEFAULT + 600, max: POST_MAX_DEFAULT });
+// THE PAIRED NEGATIVE THIS LEG OWES, at the new number rather than the old one: a 2,600-character draft
+// was REFUSED under a 2500 cap and must now be ACCEPTED, while a draft over the new cap is still refused
+// and the refusal names the live figure instead of a remembered one.
+check("A 2600-character draft is accepted where the 2500 cap refused it", postLengthVerdict(longText(2600), "lane1", "lane16", postMax(undefined)).ok, true);
+check("...and one character past the new cap is refused", postLengthVerdict(longText(POST_MAX_DEFAULT + 1), "lane1", "lane16", postMax(undefined)).ok, false);
+check("...and the refusal carries the LIVE cap, not the previous one", postTooLongNote(POST_MAX_DEFAULT + 1, postMax(undefined)).includes(`over the ${POST_MAX_DEFAULT} cap`), true);
+check("NEGATIVE CONTROL: the same note does NOT quote the retired 2500 figure", postTooLongNote(POST_MAX_DEFAULT + 1, postMax(undefined)).includes("2500 cap"), false);
+check("NEGATIVE HALF — the owner posts unlimited", postLengthVerdict(longText(50000), "lane16", "lane16", POST_MAX_DEFAULT).ok, true);
+check("a lane named like the owner is not exempt by accident", postLengthVerdict(longText(POST_MAX_DEFAULT + 1), "lane16y", "lane16", postMax(undefined)).ok, false);
+check("no owner nick configured means nobody is exempt", postLengthVerdict(longText(POST_MAX_DEFAULT + 1), "lane16", "", postMax(undefined)).ok, false);
 check("the refusal names the file as the place for long text", postTooLongNote(2600, 2500).includes("report file"), true);
 check("the refusal says nothing was published", postTooLongNote(2600, 2500).includes("nothing was published"), true);
 // Wording law (canary lane10, ): the old text read "2684 characters over the 2500 cap", which a
@@ -826,14 +842,16 @@ check("the refusal never says 'N characters over the M cap' with N as the total"
 // --- WHAT THE CAP MEASURES: the author's text, not the stamped wire -------------------------------
 // The stamp is this code's bytes, not the writer's, so a post whose own text sits at the cap used to be
 // refused for characters it never wrote. The judgement measures the value taken BEFORE `stampNick`;
-// what travels is unchanged — stamp and "@<to> " prefix included — and no cap number moved.
+// what travels is unchanged — stamp and "@<to> " prefix included. These three were written against a
+// remembered 2500 and are read off the constant here, because a cell that hardcodes the cap contradicts
+// the product the moment the number moves — which is what this leg did.
 const CAP_NICK = "lane1";
 const STAMP_BYTES = stamped("x", CAP_NICK).length - "x".length;
-check("the stamp is measured, not assumed, and it is what tips an at-cap post over", STAMP_BYTES > 0 && stamped(longText(2500), CAP_NICK).length > 2500, true);
-check("(a) an author body of exactly the cap is not refused for the stamp's bytes", postLengthVerdict(expandMe(longText(2500), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, true);
-check("(a) and the stamped wire is exactly what the old measurement refused", postLengthVerdict(stamped(longText(2500), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, false);
-check("(b) NEGATIVE — an author body one over the cap is still refused", postLengthVerdict(expandMe(longText(2501), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, false);
-check("(b) and the refusal still states the author's total and the cap", postTooLongNote(2501, 2500).includes("2501 characters, 1 over the 2500 cap"), true);
+check("the stamp is measured, not assumed, and it is what tips an at-cap post over", STAMP_BYTES > 0 && stamped(longText(POST_MAX_DEFAULT), CAP_NICK).length > POST_MAX_DEFAULT, true);
+check("(a) an author body of exactly the cap is not refused for the stamp's bytes", postLengthVerdict(expandMe(longText(POST_MAX_DEFAULT), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, true);
+check("(a) and the stamped wire is exactly what the old measurement refused", postLengthVerdict(stamped(longText(POST_MAX_DEFAULT), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, false);
+check("(b) NEGATIVE — an author body one over the cap is still refused", postLengthVerdict(expandMe(longText(POST_MAX_DEFAULT + 1), CAP_NICK), CAP_NICK, "lane16", postMax(undefined)).ok, false);
+check("(b) and the refusal still states the author's total and the cap", postTooLongNote(POST_MAX_DEFAULT + 1, POST_MAX_DEFAULT).includes(`${POST_MAX_DEFAULT + 1} characters, 1 over the ${POST_MAX_DEFAULT} cap`), true);
 check("(c) MQTT_POST_MAX still governs the author's text", postLengthVerdict(expandMe(longText(401), CAP_NICK), CAP_NICK, "lane16", postMax("400")).ok, false);
 check("(c) and the override lets an author body under it through", postLengthVerdict(expandMe(longText(400), CAP_NICK), CAP_NICK, "lane16", postMax("400")).ok, true);
 check("(w) the cap site measures the author's value, not the stamped one", stampIndex.includes("postLengthVerdict(authorText, nick, OWNER_NICK, POST_MAX)"), true);
