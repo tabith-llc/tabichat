@@ -147,6 +147,8 @@ if (TRANSPORT.mode === "refuse") {
 // flat (leg 1679). `MQTT_SENDER_TOPIC` is therefore read here, not assumed, and the answer is printed at
 // start so an operator sees the topic BEFORE the first fire rather than after the last missing line.
 const WRITE = S.writeTarget({ room, nick: dispatchNick, senderTopic: senderTopicEnabled(env) });
+// #54: the bounded window a fire's echo gets before its delivery row says `unconfirmed`.
+const ECHO_WAIT = S.echoWaitMs(env[S.ECHO_WAIT_ENV]);
 const parsed = readSchedule();
 if (!parsed.ok) {
   for (const e of parsed.errors) console.error(`DISPATCH_REFUSED ${e}`);
@@ -169,6 +171,24 @@ const jobs = parsed.entries.map((entry) => {
 
 const peers = new Map();
 const inflight = new Map(); // message id -> { job, slot }, so an ack can be journalled against its fire
+// #54: ids of fires whose CARRIAGE is being waited on. mosquitto carries a delivered publish back to
+// the publisher's own subscription (the 0.1.5 trial measured it: granted leaf echo-back YES, denied
+// leaf never), and a peer's receipt is the far-side observable — either settles the wait; the absence
+// of both inside the window is `unconfirmed`, because a routing-denied write is answered with a
+// PUBACK and routed nowhere.
+const pendingEcho = new Map(); // id -> (via: "echo" | "ack") => void
+
+const waitEcho = (id) =>
+  new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingEcho.delete(id);
+      resolve(null);
+    }, ECHO_WAIT);
+    pendingEcho.set(id, (via) => {
+      clearTimeout(timer);
+      resolve(via);
+    });
+  });
 
 const client = mqtt.connect(TRANSPORT.url, {
   ...(TRANSPORT.tls ?? {}),
@@ -286,8 +306,23 @@ const runTick = async () => {
     // only when the broker answered the write.
     try {
       await publish(S.firedMessage(e, v), e.to, id);
-      ledgerAppend(S.deliveryRow({ ...row, msgId: id }, { ok: true, nowMs: Date.now() }));
+      // #54: PUBACK is not carriage. The fire is called `sent` only when this module's own
+      // subscription echoed its id back, or a peer's receipt arrived, inside the window;
+      // otherwise the row says `unconfirmed` and tells the reader to treat it as NOT delivered.
+      // The denial path is not widened by this — the write is refused by the broker exactly as
+      // before; only the REPORT changed. The fire goes in-flight BEFORE the wait opens, so a
+      // receipt arriving mid-wait is journalled and settles the wait (an ack row may therefore
+      // precede the delivery row in the ledger; the attempt row still leads, write-first as law).
       inflight.set(id, { job: e.id, slot: v.slot ?? "" });
+      const via = await waitEcho(id);
+      const verdict = S.carriageVerdict({ carriage: via ?? "none", waitMs: ECHO_WAIT, topic: WRITE.topic, id });
+      ledgerAppend(
+        S.deliveryRow(
+          { ...row, msgId: id },
+          { ok: via !== null, nowMs: Date.now(), outcome: verdict.outcome, reason: verdict.reason },
+        ),
+      );
+      if (via === null) console.error(`dispatch: job ${e.id} fire ${id} unconfirmed — ${verdict.reason}`);
     } catch (err) {
       const why = String(err?.message ?? err);
       console.error(`dispatch: job ${e.id} publish failed: ${redactUrl(why)}`);
@@ -325,6 +360,10 @@ client.on("connect", async () => {
   for (const w of TRANSPORT.perConnectWarnings ?? []) console.error(`[tabichat][transport] ${w}`);
   client.subscribe(presenceWild(room));
   client.subscribe(`${controlTopic(room)}/#`);
+  // #54: the write topic itself — the echo is the carriage signal. On a flat write this also
+  // brings the whole room's traffic; the handler settles ONLY ids this process is waiting on,
+  // and nothing else is read, journaled, or answered from it.
+  client.subscribe(WRITE.topic);
   console.log(
     `dispatch: ${jobs.length} job(s) from ${scheduleFile}, speaking as ${dispatchNick}, writing ${WRITE.topic} — ${WRITE.why}`,
   );
@@ -354,6 +393,15 @@ client.on("message", (topic, payload) => {
   }
   if (topic.startsWith(`chat/${room}/presence/`) && o?.nick) {
     peers.set(o.nick, peerRecordWins(peers.get(o.nick), o) ? o : peers.get(o.nick));
+    return;
+  }
+  // #54: the echo of a fire this process waits on — settle it and say nothing else about it. The
+  // `!isAck` guard keeps the ack arm's frames out of it: a receipt can never be mistaken for an
+  // echo and vice versa; a frame that is neither is none of this module's business.
+  if (typeof o?.id === "string" && pendingEcho.has(o.id) && !isAck(o)) {
+    const settle = pendingEcho.get(o.id);
+    pendingEcho.delete(o.id);
+    settle("echo");
     return;
   }
   if (isAck(o) && inflight.has(o.id)) {
@@ -395,6 +443,14 @@ client.on("message", (topic, payload) => {
     }
     const fired = inflight.get(o.id);
     inflight.delete(o.id);
+    // #54: a receipt for a fire whose carriage wait is still open settles it — the far side
+    // answering is stronger carriage evidence than the publisher's own echo, and the delivery
+    // row says which observable arrived.
+    const wait = pendingEcho.get(o.id);
+    if (wait) {
+      pendingEcho.delete(o.id);
+      wait("ack");
+    }
     const ack = ackPayload(o.id, sender, dispatchNick, Date.now());
     ledgerAppend({
       utc: new Date(ack.ts).toISOString(),

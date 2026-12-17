@@ -598,7 +598,8 @@ check("…and nothing stayed behind at the old core-tools path — a shim there 
     [false, false, true]);
   check("the fire's terminal row is written AFTER the publish and the attempt row BEFORE it",
     tool.indexOf("ledgerAppend(isFire") < tool.indexOf("await publish(S.firedMessage") &&
-      tool.indexOf("await publish(S.firedMessage") < tool.indexOf("S.deliveryRow({ ...row, msgId: id }, { ok: true"),
+      tool.indexOf("await publish(S.firedMessage") < tool.indexOf("await waitEcho(id)") &&
+      tool.indexOf("await waitEcho(id)") < tool.indexOf("outcome: verdict.outcome"),
     true);
   check("…and the refusal path journals `failed`, not a silence",
     has(/deliveryRow\(\{ \.\.\.row, msgId: id \}, \{ ok: false/), true);
@@ -680,6 +681,56 @@ check("the FLAT copy stays quiet (it is every honest ack's duplicate, not a miss
    tool.indexOf("levels.length === 2") > tool.indexOf("const under =")], [true, true]);
 check("no path in the ack arm can journal without a sender the topic named — the payload's word is never used",
   [/ackPayload\(o\.id, sender,/.test(tool), /, o\.by,/.test(tool)], [true, false]);
+
+// ─── 8. #54 — PUBACK is not carriage: the delivery row says what was OBSERVED ─────────────────
+// The 0.1.5 live trial measured the hole: a publish to a leaf its certificate is not granted is
+// answered with a PUBACK and routed nowhere — the ledger held 16 `sent` rows and the room held zero
+// delivery lines. The fix adds the observables the trial itself named (the publisher's own echo, and
+// a peer's receipt) and a third outcome for their absence. The echo observable is physically measured
+// on the fixture by test_hold_journal_broker.ts; these cells hold the verdict logic and the wiring shape.
+const CRUISE_ID = "dispatch-7-abcdef";
+const vEcho = S.carriageVerdict({ carriage: "echo", waitMs: 10_000, topic: "chat/tabith", id: CRUISE_ID });
+const vAck = S.carriageVerdict({ carriage: "ack", waitMs: 10_000, topic: "chat/tabith", id: CRUISE_ID });
+const vNone = S.carriageVerdict({ carriage: "none", waitMs: 10_000, topic: "chat/tabith", id: CRUISE_ID });
+check("#54 an echo IS carriage: the row says sent and names the subscription the echo came back on",
+  [vEcho.outcome, vEcho.reason.includes("echoed it back on chat/tabith")], ["sent", true]);
+check("#54 a peer's receipt IS carriage at the far side: sent, and the reason says WHICH observable arrived",
+  [vAck.outcome, vAck.reason.includes("receipt"), vAck.reason.includes(CRUISE_ID)], ["sent", true, true]);
+check("#54 PAIRED NEGATIVE — no echo and no receipt is `unconfirmed`, NEVER `sent`, and says treat as NOT delivered",
+  [vNone.outcome, vNone.outcome === S.DELIVERY.sent, vNone.reason.includes("NOT delivered"),
+   vNone.reason.includes("routing-denied"), vNone.reason.includes(CRUISE_ID), vNone.reason.includes("10000ms")],
+  ["unconfirmed", false, true, true, true, true]);
+check("#54 the outcome vocabulary is exactly three, and `failed` still means the write itself was refused",
+  [Object.keys(S.DELIVERY).sort(), S.DELIVERY.failed, S.DELIVERY.sent, S.DELIVERY.unconfirmed],
+  [["failed", "sent", "unconfirmed"], "failed", "sent", "unconfirmed"]);
+check("#54 the echo window parses from env, and a non-number or a non-positive value keeps the default — a zero window would call every carried fire unconfirmed",
+  [S.echoWaitMs("5000"), S.echoWaitMs(undefined), S.echoWaitMs("abc"), S.echoWaitMs("0"), S.echoWaitMs("-5"), S.ECHO_WAIT_ENV],
+  [5000, S.ECHO_WAIT_MS_DEFAULT, S.ECHO_WAIT_MS_DEFAULT, S.ECHO_WAIT_MS_DEFAULT, S.ECHO_WAIT_MS_DEFAULT, "MQTT_DISPATCH_ECHO_WAIT_MS"]);
+const baseRow = S.ledgerRow(entryOf(MORNING), { fire: true, lateMs: 0, hold: false, drop: false, event: "", reason: "", slot: "08:00" },
+  { nowMs: NOW, msgId: CRUISE_ID, present: true });
+const unconfRow = S.deliveryRow(baseRow, { ok: false, nowMs: NOW + 1, outcome: vNone.outcome, reason: vNone.reason });
+check("#54 the unconfirmed row keeps every attempt column and speaks with the verdict's own voice",
+  [unconfRow.outcome, unconfRow.job, unconfRow.msgId, unconfRow.to, unconfRow.present, unconfRow.reason === vNone.reason],
+  ["unconfirmed", baseRow.job, CRUISE_ID, baseRow.to, "yes", true]);
+const legacySent = S.deliveryRow(baseRow, { ok: true, nowMs: NOW + 1 });
+const legacyFailed = S.deliveryRow(baseRow, { ok: false, nowMs: NOW + 1, reason: "socket closed" });
+check("#54 the legacy mapping is unchanged for callers that pass no outcome: ok->sent with the PUBACK reason, else failed with the given reason",
+  [legacySent.outcome, legacySent.reason, legacyFailed.outcome, legacyFailed.reason],
+  ["sent", "broker acknowledged the write (PUBACK)", "failed", "socket closed"]);
+check("#54 the daemon subscribes to the topic it writes — the echo is the carriage signal and it arrives on that subscription",
+  /client\.subscribe\(WRITE\.topic\)/.test(tool), true);
+check("#54 the fire path waits on the echo and journals the verdict's outcome and reason — `sent` never appears from a bare PUBACK again",
+  [/await waitEcho\(id\)/.test(tool), /carriageVerdict\(\{ carriage: via \?\? "none"/.test(tool), /outcome: verdict\.outcome/.test(tool)],
+  [true, true, true]);
+check("#54 BOTH settle paths exist and name their observable: the echo branch settles \"echo\", the journalled-receipt path settles \"ack\"",
+  [tool.includes('settle("echo")'), tool.includes('wait("ack")')], [true, true]);
+check("#54 the fire goes in-flight BEFORE the wait opens, so a receipt arriving mid-wait is journalled and can settle it",
+  [tool.indexOf("inflight.set(id,") < tool.indexOf("await waitEcho(id)")], [true]);
+check("#54 POSITIVE CONTROL that the order grep reads a real file: the wait call is present after the publish it follows",
+  [tool.indexOf("await publish(S.firedMessage") < tool.indexOf("await waitEcho(id)")], [true]);
+check("#54 NEGATIVE control: the ack arm's non-journalled paths cannot settle the wait — the settle sits after the sender checks",
+  [tool.indexOf('wait("ack")') > tool.indexOf("const sender = nickFromAckTopic"),
+   tool.indexOf('wait("ack")') > tool.indexOf("topicLeaf(o.by) !== sender")], [true, true]);
 
 console.log();
 if (failed) {
