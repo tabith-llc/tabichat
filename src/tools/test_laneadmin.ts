@@ -91,6 +91,7 @@ import {
 } from "../extensions/tabichat/laneadmin.ts";
 // PART B imports the matcher and its stat type from ctxwarn.ts, where they live.
 import {
+  handoffDoorNote,
   pickResumeHandoff,
   RESUME_MIN_BYTES,
   RESUME_SCAN_MAX,
@@ -821,10 +822,15 @@ check("the lead's nick is threaded into the wake act", index.includes('leadNick:
   // type carries no content field and the match is anchored on the asking seat's own nick.
   check("#46 the detail is a NAME and a REASON and nothing else (no content field exists to leak)",
     Object.keys(stale).sort(), ["name", "reason"]);
+  // RE-PINNED for the #45 recut, and the pin got STRICTER rather than looser. The old shape counted
+  // two identical `handoffRefusal()` calls; the composed door now passes the scan it already holds,
+  // so the two sites differ in their ARGUMENT while keeping the property this cell exists for: both
+  // doors hand the scan's own verdict, and neither hands a literal. Counting the CALL is what
+  // survives that move — relaxing the count to reach green would be the weaken-the-check class.
   check("#46 wiring (a grep, labelled as one): both doors hand the scan's own verdict, not a literal",
-    [(indexCode.match(/resumeRefusal: handoffRefusal\(\)/g) || []).length], [2]);
+    [(indexCode.match(/resumeRefusal: handoffRefusal\(/g) || []).length], [2]);
   check("#46 wiring NEGATIVE CONTROL: no call site passes a hardcoded detail",
-    /resumeRefusal: (?!handoffRefusal\(\))/.test(indexCode), false);
+    /resumeRefusal: (?!handoffRefusal\()/.test(indexCode), false);
 }
 
 // --- SECTION E: site-wide auto-renew (a seat may renew ITSELF; the policy is set once for the venue) --
@@ -2358,11 +2364,89 @@ console.log("\n== iid 17: the age rule, its one support, and the plant that prov
   // Which of the two `resumeWritten: handoffOnDisk(),` sites is the self-renew door, and that the
   // field there is a real verdict rather than a literal. Both halves can go red on a future edit, and
   // the second one is the edit F5 is about: `resumeWritten: true` is green to every runtime cell above.
+  // RE-PINNED for iid 45: the door now carries ONE shared verdict record (`handoffScan`, the same
+  // `resumeScan()` the old `handoffOnDisk()` wrapper computed), so the cell pins the CALL instead of
+  // the expression. That is this file's own stated rule — when the literal moves, re-pin the call;
+  // deleting the bar to get green is the weaken-the-check class.
   const arvSite = /const arv = autoRenewVerdict\(\{[\s\S]{0,600}?\n\s*\}\);/.exec(indexCode) ?? [""];
   check("982 STRUCTURAL (a grep, and it says so): the SELF-RENEW call site carries `resumeWritten`, sliced out of the arv block alone",
-    /resumeWritten: handoffOnDisk\(\)/.test(arvSite[0]), true);
+    /resumeWritten: handoffScan\.ok\b/.test(arvSite[0]), true);
   check("982 STRUCTURAL: POSITIVE CONTROL — that predicate reads NO when the block carries a literal instead of the verdict",
-    /resumeWritten: handoffOnDisk\(\)/.test(arvSite[0].replace("resumeWritten: handoffOnDisk(),", "resumeWritten: true,")), false);
+    /resumeWritten: handoffScan\.ok\b/.test(arvSite[0].replace("resumeWritten: handoffScan.ok,", "resumeWritten: true,")), false);
+  // iid 45 RECUT — the composition's own claim, and the new negative the recut spec asked for: the
+  // refusal sentence travels WITH the hoisted scan rather than taking a second walk of the directory.
+  // Two scans of one directory inside one tick are two chances to disagree about one state, and a
+  // disagreement here prints a boolean and a sentence about different filesystems side by side.
+  check("iid 45 recut (a grep, and it says so): the door's refusal is derived from the SAME record its boolean came from",
+    /resumeRefusal: handoffRefusal\(handoffScan\)/.test(arvSite[0]), true);
+  check("iid 45 recut NEGATIVE: the door does NOT take a second scan for the sentence — a bare `handoffRefusal()` in that block is the pre-composition shape",
+    /resumeRefusal: handoffRefusal\(\)/.test(arvSite[0]), false);
+  check("iid 45 recut POSITIVE CONTROL — hand that field back its own walk and the NEGATIVE above reddens",
+    /resumeRefusal: handoffRefusal\(\)/.test(arvSite[0].replace("resumeRefusal: handoffRefusal(handoffScan),", "resumeRefusal: handoffRefusal(),")), true);
+
+  // ── THE COMPOSED VERDICT, EXECUTED against a real directory ────────────────────────────
+  // The three cells above pin the WIRING. A grep cannot say whether the composed door tells one
+  // story or three, so this block runs it: one walk, three consumers, and the question the recut
+  // exists to answer. The pre-composition door read the directory TWICE per tick — once for
+  // `resumeWritten`, once inside `handoffRefusal()` — and between those two walks sits exactly the
+  // event the floor causes: the blocked lane writes its handoff. So the plant below is not a
+  // hypothetical race, it is the normal sequence, and it produces a boolean about one filesystem
+  // beside a sentence about another.
+  {
+    const BOOT45 = Date.now();
+    const dir45 = mkdtempSync(join(tmpdir(), "iid45-recut-"));
+    /** The same disk walk the gate does, so both readings here come from the shipped predicate. */
+    const statsOf = () =>
+      readdirSync(dir45)
+        .filter((n) => n.startsWith("RESUME-"))
+        .map((n) => { const st = statSync(join(dir45, n)); return { name: n, bytes: st.size, mtimeMs: st.mtimeMs }; });
+    /** What the shipped door builds from ONE record: the boolean, the sentence, and the prose. */
+    const fromOneRecord = (scan: ReturnType<typeof pickResumeHandoff>) => ({
+      written: scan.ok,
+      refusal: scan.ok || scan.picked === null ? null : { name: scan.picked, reason: scan.reason },
+      note: handoffDoorNote(scan.picked, scan.reason, `/somewhere/RESUME-${NICK}-thisboot.md`),
+    });
+    try {
+      const sheet = join(dir45, `RESUME-${NICK}-450000.md`);
+      writeFileSync(sheet, "x".repeat(RESUME_MIN_BYTES + 40));
+      const aged = new Date(BOOT45 - 60_000); // older than this seat's start, so the scan REFUSES it
+      utimesSync(sheet, aged, aged);
+      const first = fromOneRecord(pickResumeHandoff(statsOf(), NICK, BOOT45));
+      check("iid 45 recut EXECUTED: one record answers all three — refused, the sheet NAMED, and the prose says this boot's file is not written",
+        [first.written, first.refusal?.name ?? null, /is not written yet/.test(first.note), /on disk/.test(first.note)],
+        [false, `RESUME-${NICK}-450000.md`, true, false]);
+      // THE STORY IS ONE: nothing above claims a handoff is on disk while the notice calls it absent.
+      check("iid 45 recut EXECUTED NEGATIVE: the boolean and the sentence do not cancel — neither says 'on disk' beside a refusal",
+        [first.written, first.refusal !== null, /auto-renewing|handoff is on disk/i.test(first.note)], [false, true, false]);
+
+      // THE PLANT. The lane writes its handoff between the two walks — the ordinary consequence of
+      // being blocked at the floor — and the second walk ADMITS the sheet the first one refused. What
+      // flips is the ADMISSION and with it the sentence: a door holding the first record refuses and
+      // explains, a door holding the second admits and has nothing to explain. Emitting the boolean
+      // from one walk and the sentence from the other therefore yields a refusal with no name beside
+      // it, or an admission whose prose still describes the stale sheet.
+      const fresh = new Date(BOOT45 + 1_000);
+      writeFileSync(sheet, "y".repeat(RESUME_MIN_BYTES + 40));
+      utimesSync(sheet, fresh, fresh);
+      const second = fromOneRecord(pickResumeHandoff(statsOf(), NICK, BOOT45));
+      check("iid 45 recut PLANT: walking twice really does contradict — the first record refuses AND names, the second admits and has nothing to explain",
+        [first.written, second.written, first.refusal !== null, second.refusal === null],
+        [false, true, true, true]);
+      // Stated because the first draft of this cell got it wrong and the code was right: the PROSE
+      // does not flip here. `handoffDoorNote` keys on the scan's REASON, and a sheet admitted by the
+      // freshness rule is not an exact boot-tag match, so both records end with "this boot's sheet
+      // (…) is not written yet" — true of both, and useful beside a refusal. The disagreement lives
+      // in the admission, which is exactly the field the two walks were fighting over.
+      check("iid 45 recut PLANT NEGATIVE: the prose is NOT where the two walks disagree — both records say this boot's sheet is unwritten",
+        [/is not written yet/.test(first.note), /is not written yet/.test(second.note)], [true, true]);
+      // Which is why the composed door reads one record: the flip above is reachable, and the
+      // shipped shape cannot produce it because there is only one walk to disagree with itself.
+      check("iid 45 recut CLOSURE: the composed door emits from the FIRST record alone, so the second walk's admission never reaches its output",
+        [first.written, first.refusal?.name ?? null], [false, `RESUME-${NICK}-450000.md`]);
+    } finally {
+      rmSync(dir45, { recursive: true, force: true });
+    }
+  }
   // The forbidden fix, pinned. The leg bars it, so it is worth a cell that reddens when someone
   // does it anyway: `autoRenewVerdict` must not hand the audit a floor of its own.
   const arvAudit = /export const autoRenewVerdict[\s\S]*?\n\};/.exec(

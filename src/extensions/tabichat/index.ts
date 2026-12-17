@@ -68,6 +68,7 @@ import {
   forceDue,
   forceRoomLine,
   giveUpLine,
+  handoffDoorNote,
   giveUpNow,
   rearmForce,
   RESUME_TEMPLATE,
@@ -842,9 +843,19 @@ export default function (pi: ExtensionAPI) {
    * anchored on this seat's own nick, so another lane's sheet can neither be named nor quoted here.
    * Null when the scan ADMITTED a sheet (nothing to explain) or when no `RESUME-<nick>-*.md` matched
    * at all (there the honest sentence really is "no file", and the caller keeps saying that).
+   *
+   * THE OPTIONAL ARGUMENT IS tabichat#45, and it is the whole of this function's change: a caller
+   * that has ALREADY taken the scan for this tick passes its record instead of walking the directory
+   * a second time. The rule below stays in exactly one place either way — taking the argument only
+   * moves where the SCAN comes from, never what is derived from it. Without it, a door holding a
+   * hoisted scan and calling this anyway reads the same directory twice microseconds apart, and the
+   * two readings can disagree: a sheet landing between them puts `resumeWritten: true` beside a
+   * non-null refusal, which is the canceling pair in one window that #45 exists to end.
    */
-  const handoffRefusal = (): { name: string; reason: string } | null => {
-    const s = resumeScan();
+  const handoffRefusal = (
+    scanned?: { ok: boolean; picked: string | null; reason: string },
+  ): { name: string; reason: string } | null => {
+    const s = scanned ?? resumeScan();
     return s.ok || s.picked === null ? null : { name: s.picked, reason: s.reason };
   };
 
@@ -2861,14 +2872,23 @@ export default function (pi: ExtensionAPI) {
     // travels. That reuse is the safety property, not a shortcut: a self-renew inherits the context
     // re-arm and the wake pointer because it is literally the same call, so there is
     // no second, less-tested route to a replaced session.
+    // iid 45: ONE verdict record, shared by the gate, the sentence and the prose. The door's
+    // acceptance rule is unchanged (same scan, same bar); what is new is that every line emitted
+    // about this decision is read off THIS record, so a glob-accepted earlier-boot sheet can no
+    // longer be printed as "the handoff is on disk" beside a notice naming this boot's absent path.
+    // #46's refusal sentence joins the same record rather than taking its own walk of the directory:
+    // two scans of one directory in one tick are two chances to disagree about one state.
+    const handoffScan = resumeScan();
+    const bootPath = resumePath(resumeDirLive, nick, BOOT);
     const arv = autoRenewVerdict({
       armed: autoRenewArmed,
       percent: s.percent,
       floorPct: CTX_FORCE,
       renewedThisBoot: AUTO_RENEWED.has(nick),
-      resumeWritten: handoffOnDisk(),
-      // #46 — same pairing at the self-renew door: the floor's own sentence travels with its boolean.
-      resumeRefusal: handoffRefusal(),
+      resumeWritten: handoffScan.ok,
+      // #46 — same pairing at the self-renew door: the floor's own sentence travels with its boolean,
+      // and here it travels WITH it — derived from the scan above, not from a second one.
+      resumeRefusal: handoffRefusal(handoffScan),
       // The seat's own nick, so this door runs the same handoff audit the remote gate runs (iid 17).
       // `resumeWritten` only says a file exists; naming the seat is what lets the audit read the newest
       // one for THIS lane and judge its content, its age, and — where the launcher declares one — its leg.
@@ -2876,17 +2896,18 @@ export default function (pi: ExtensionAPI) {
     });
     if (arv.ok) {
       AUTO_RENEWED.add(nick);
+      const doorNote = handoffDoorNote(handoffScan.picked, handoffScan.reason, bootPath);
       ctx.ui.notify(
         `[tabichat][renew] auto-renew: ${Math.floor(s.percent ?? 0)}% is at or over the ${CTX_FORCE}% floor and ` +
-          `the handoff is on disk — dispatching ${RENEW_COMMAND} (one per boot)`,
+          `${doorNote} — dispatching ${RENEW_COMMAND} (one per boot)`,
         "warning",
       );
       if (client && room) {
         publishRoom({
           nick,
           message:
-            `@${LEAD_NICK} @${OWNER_NICK} ${nick} auto-renewing at ${Math.floor(s.percent ?? 0)}% — handoff is ` +
-            `on disk, this seat will wake fresh and will be told its handoff path. Nothing was asked of anyone.`,
+            `@${LEAD_NICK} @${OWNER_NICK} ${nick} auto-renewing at ${Math.floor(s.percent ?? 0)}% — ${doorNote}; ` +
+            `this seat will wake fresh and will be told its handoff path. Nothing was asked of anyone.`,
           id: msgId(nick, ++msgSeq, BOOT),
           ts: Date.now(),
         });
