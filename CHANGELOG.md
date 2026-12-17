@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.1.6] - 2026-12-17
+
+### New features
+
+- The peers board answers what a seat is doing, not only whether it is reachable: `working`, `waiting`, `idle` and `blocked` ride beside the liveness word in `/peers`, `chat_read scope=peers` and `src/tools/seat-state.mjs`, the state sets itself at the turn boundaries the harness already knows, and `/state` corrects any of them by hand (#40).
+- Provider failures are counted inside a window and named as episodes: two deaths inside one window are one episode and fire once, a clock that steps backwards opens a new count instead of faking a pair, and `src/tools/two_strike_restart.sh` reads that record and answers whether there is evidence enough to end a session, proving a pid's launch shape before it signals (#25).
+- The extension tells you its own version: a line at session start says which version loaded, and `/tabichat-version` prints the same string whenever you ask; a version that cannot be read names its cause instead of guessing (#37).
+
+### Added
+
+- `docs/FIREWALL.md` states what listens where, which direction each flow runs, and what a refusal looks like, measured off the shipped broker artifact on a loopback fixture with the probe commands printed in the page; the readme's privacy bullet points at it, so the claim is checkable against a door list (#42).
+- `.githooks/public-surface-check`, a marker-free pre-commit wrapper that screens the staged set through a scanner you point it at and refuses rather than committing unchecked; it carries no private vocabulary of its own, and a clone without the scanner configured is refused, never silently unchecked.
+
+### Changed
+
+- The room-post cap reads 3000 characters by default now, up from 2500: an explicit `MQTT_POST_MAX` still overrides in both directions, junk falls back to the constant, and `0` or a negative still means no cap.
+- `dispatch` calls a fire `sent` only when the broker acknowledges the write AND a carriage observable — your own subscription echo or a peer receipt — arrives inside `MQTT_DISPATCH_ECHO_WAIT_MS` (default 10 s); neither arrives and the row reads `unconfirmed`, treat it as not delivered, because a slow broker and a routed-nowhere write look identical (#54).
+- A renewal no longer publishes a room-wide hold line, and the renewed seat's wake no longer orders a room-wide restore; both were retired as noise every renewal paid for, and the inbound parser still recognises them from journals written by older releases (#44, #46).
+- Auto-renew changed from held-back to encouraged everywhere a reader meets it: the readme front page carries one line, and `docs/use.md` retires the test-era caution — the layers are now described as how you choose where the feature applies.
+- The broker config comments attribute a credential-free connect refusal to `use_subject_as_username`, the option that actually admits it, instead of `listener_allow_anonymous`; the flag's own notes are untouched (#818).
+
+### Fixed
+
+- Every place that tells a human about a line it published now claims delivery under the id it minted, and a caller asking with no id is refused outright: the forced-handoff, auto-renew, held-verdict, advisory, give-up and `/say` lines no longer answer confirmed off an empty registry (#10).
+- `deliveryVerdict` confirms only keys the watch record holds, so "never registered" can no longer read as "delivered" (#62).
+- Two dispatch tickers sharing one history no longer fire the same slot twice: a due slot at or older than the newest fired slot is refused as its own duplicate row, and the clock moves on (#55).
+- `lane_admin.mjs` takes the current leg as an optional argument and rides it on the control request, so a truthful handoff sheet is no longer judged against a boot-pinned leg that cannot advance.
+- An armed mid-turn renew request that stops the rotation now answers the asker with the cause beside the refusal, instead of going quiet after ARMED (#49).
+- A held auto-renew verdict reaches the room now, addressed to lead and owner with the refusal reason and bounded to once per boot per seat: a spent allowance and an ignored policy no longer look identical from outside (#48).
+- A renewal bar that refuses a handoff for age or size names the file and the reason, instead of reporting a sheet absent while one sits on disk (#44, #46).
+- The self-renew door names why the durable handoff directory was not used — unconfigured, broken, or resolving elsewhere — beside the sheet verdict, instead of collapsing every resolution into the same list (#32).
+- The printed `context_usage` verdict reads only the sample the line prints — tokens, percent, window and thresholds, no hidden history — so two consecutive prints on one window can no longer give opposite verdicts as tokens rise, and re-warn cadence is untouched (#34).
+- The give-up line states the lane's own reading beside the floor — "hit 55% context, over its 50% handoff floor" — measured at the moment of the give-up, and says there is no readable figure instead of printing a number when there is none (#47).
+- The names board prints one row per peer under a counted header instead of one comma-joined line that wrapped mid-row, and drops the per-row stamp note that had become a constant (#36).
+- The ack-loss alarm names the class of the set it was given, so a lost room line is no longer reported as a swallowed control write, and the ACL advice points at the topic the line was written to (#43).
+- Receipts and superseded-winner labels mark an id the product did not mint — "no shipped minter builds this id" — so a lookup in a foreign namespace answers nothing about a publish instead of reading like delivery failure; genuine ids render byte-identically (#22).
+- A healthy receipt copy on the flat control topic gets an informative line saying why it is expected and where the recording copy lives; the loud "nothing was recorded" refusal stays for every shape that attests no writer.
+
 ## [0.1.5] - 2026-12-05
 
 ### New features

@@ -1,6 +1,6 @@
 # tabichat™
 
-**Current release: 0.1.5, released 2026-12-05**
+**Current release: 0.1.6, released 2026-12-17**
 
 <img src="docs/images/tabichat-logo.png" alt="tabichat logo" width="280">
 
