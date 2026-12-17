@@ -574,6 +574,28 @@ export const giveUpLine = (nick: string, samplePct: number | null, floorPct: num
       : `hit ${Math.floor(samplePct)}% context, over its ${floorPct}% handoff floor`
   } and did not write its RESUME file (${path}) — blocking dropped, this lane needs the owner`;
 
+/**
+ * iid 45 — the auto-renew door's English answer names WHAT the door found, not a blanket claim.
+ *
+ * The door's predicate is nick + freshness by law (the boot tag re-mints on every renew, so an
+ * exact-tag requirement would refuse a renewed seat's next renew forever) — that looseness stays.
+ * What changes is the prose: the old line said "the handoff is on disk" from a glob verdict while
+ * the block and give-up notices named THIS boot's exact path and said it was missing — two true
+ * sentences about different predicates, printed canceling each other in one window. A notice may
+ * name only the path its own branch tested; the door's line must therefore say which sheet the
+ * scan actually picked, in the scan's own words (its `reason` already names the file, its bytes,
+ * or the STALE refusal), and where the pick is not this boot's file, say so beside the path the
+ * notices name.
+ *
+ * `picked`/`reason` are `resumeScan`'s own outputs (exact boot-tag match, or `pickResumeHandoff`'s
+ * verdict); `bootPath` is the current boot's exact sheet path — the one the notices judge.
+ */
+export const handoffDoorNote = (picked: string | null, reason: string, bootPath: string): string => {
+  if (picked === null) return `no handoff on disk (${reason})`;
+  if (reason.includes("exact boot-tag match")) return `this boot's handoff is on disk (${picked})`;
+  return `${reason} — this boot's sheet (${bootPath}) is not written yet`;
+};
+
 /** What the lane reads on every blocked call: the path, the shape, and how to get unblocked. */
 export const forceBlockNote = (path: string): string =>
   `tabichat context force: this lane is over its handoff threshold, so this call is blocked. ` +

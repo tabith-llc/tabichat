@@ -29,6 +29,8 @@ const {
   forceDue,
   forceRoomLine,
   giveUpLine,
+  handoffDoorNote,
+  pickResumeHandoff,
   giveUpNow,
   rearmForce,
   RESUME_TEMPLATE,
@@ -412,6 +414,72 @@ says("...and states that the byte floor was NOT the fix", padded.reason, "200 is
 check("THE FLOOR THIS ROW FORBADE: RESUME_MIN_BYTES is still 200 — the byte measure was not raised to reach green",
   RESUME_MIN_BYTES, 200);
 check("and the payload bar is a SEPARATE bar, so the byte floor still bites on its own", resumeWritten(true, 199), false);
+
+// ── iid 45 — one predicate for the English answer: the door's line names what the scan found, ─
+// ── and a notice may name only the path its own branch tested.                          ─
+{
+  const NICK = "wren";
+  const BOOT = "01b53e";
+  const bootPath = `/tabith/resume/RESUME-${NICK}-${BOOT}.md`;
+  const priorName = `RESUME-${NICK}-01a21f0d.md`;
+  const bootStart = Date.now() - 3_600_000;
+
+  // AC1 — the glob branch accepted a prior-boot sheet (fresh, over the floor) while this boot's
+  // exact path is absent: the emitted text names the boot tag it found, and the sheet this boot
+  // has not written, beside it.
+  const glob = pickResumeHandoff([{ name: priorName, bytes: 7795, mtimeMs: Date.now() - 60_000 }], NICK, bootStart);
+  check("AC1 fixture: the glob branch picks the prior-boot sheet", glob.ok && glob.picked === priorName, true);
+  const noteGlob = handoffDoorNote(glob.picked, glob.reason, bootPath);
+  check("AC1 the door line names the earlier boot tag it found", noteGlob.includes("01a21f0d"), true);
+  check("AC1 the door line names this boot's absent sheet beside it", noteGlob.includes(bootPath) && noteGlob.includes("not written yet"), true);
+
+  // AC2 — paired negative: a STALE prior-boot sheet satisfies nothing, and the line carries the
+  // scan's own STALE reason rather than a new one.
+  const stale = pickResumeHandoff([{ name: priorName, bytes: 7795, mtimeMs: bootStart - 1000 }], NICK, bootStart);
+  check("AC2 the stale prior sheet is refused by the scan", stale.ok, false);
+  check("AC2 the refusal reason is the STALE one the scan computes", stale.reason.includes("STALE"), true);
+  check("AC2 the door line says no handoff, carrying the scan's reason", handoffDoorNote(null, stale.reason, bootPath).includes("STALE"), true);
+
+  // AC3 — paired negative, opposite direction: only the current boot's exact path present.
+  const noteExact = handoffDoorNote(`/tabith/resume/RESUME-${NICK}-${BOOT}.md`, "exact boot-tag match", bootPath);
+  check("AC3 the exact-hit line names THIS boot's sheet", noteExact.startsWith("this boot's handoff is on disk"), true);
+
+  // AC4 — the same-turn contradiction is impossible by construction: no emitted door line may
+  // carry the old blanket claim that a notice naming the absent boot path then cancels.
+  const OLD_ROOM = "handoff is on disk, this seat";
+  const OLD_TERMINAL = "the handoff is on disk — dispatching";
+  for (const note of [noteGlob, noteExact, handoffDoorNote(null, "no RESUME file for wren", bootPath)]) {
+    check(
+      `AC4 no blanket claim in: ${note.slice(0, 48)}`,
+      !note.includes(OLD_ROOM) && !note.includes(OLD_TERMINAL) && !note.startsWith("the handoff is on disk"),
+      true,
+    );
+  }
+  const giveUp = giveUpLine(NICK, 15, 15, bootPath);
+  check(
+    "AC4 where the give-up line fires, the door line agrees the boot sheet is absent — the surfaces no longer cancel",
+    noteGlob.includes("not written yet") && giveUp.includes(bootPath) && giveUp.includes("did not write its RESUME file"),
+    true,
+  );
+
+  // AC5 — the shared byte bar stays shared at the source: the door's fast path still calls
+  // wakePathFor with RESUME_MIN_BYTES (the harness cells in test_laneadmin.ts pin the call).
+  const indexSrc = readFileSync(join(import.meta.dir, "..", "extensions", "tabichat", "index.ts"), "utf8");
+  check("AC5 the door's fast path still pins the shared byte bar by call", indexSrc.includes("wakePathFor(resumeCandidates(), RESUME_MIN_BYTES)"), true);
+
+  // AC6 — the live census shape on a FIXTURE COPY (never the real dir): one seat, several boot
+  // tags, the current boot's sheet absent. Both surfaces run on it and read differently now:
+  // the door names the earlier boot it found; the notice names the path this boot has not written.
+  const census = [
+    { name: `RESUME-${NICK}-01a21f0d.md`, bytes: 7795, mtimeMs: Date.now() - 120_000 },
+    { name: `RESUME-${NICK}-01ee38.md`, bytes: 5100, mtimeMs: bootStart - 5000 },
+  ];
+  const censusPick = pickResumeHandoff(census, NICK, bootStart);
+  check("AC6 fixture: the census copy picks the fresh prior-boot sheet", censusPick.ok && censusPick.picked === census[0].name, true);
+  const censusNote = handoffDoorNote(censusPick.picked, censusPick.reason, bootPath);
+  const censusGiveUp = giveUpLine(NICK, 15, 15, bootPath);
+  check("AC6 the door names the earlier boot; the notice names this boot's absent path", censusNote.includes("01a21f0d") && censusGiveUp.includes(bootPath) && !censusGiveUp.includes("01a21f0d"), true);
+}
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nall checks pass");
 process.exitCode = failed ? 1 : 0;
