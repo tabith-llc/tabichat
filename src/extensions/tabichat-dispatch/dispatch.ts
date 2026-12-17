@@ -701,8 +701,59 @@ export const PUBLISH_QOS = 1;
  */
 export const PUBACK_WAIT_MS_DEFAULT = 10_000;
 
-/** The two outcomes a publish can reach. Neither is a seat's ack — that row is the `acked` one. */
-export const DELIVERY = { sent: "sent", failed: "failed" };
+/**
+ * How long a fire waits for its OWN echo before the delivery row says `unconfirmed` (#54). The window
+ * is bounded by a clock for the same reason the PUBACK wait is: a hung await would stop the ticker.
+ * `MQTT_DISPATCH_ECHO_WAIT_MS` overrides it per installation.
+ */
+export const ECHO_WAIT_MS_DEFAULT = 10_000;
+export const ECHO_WAIT_ENV = "MQTT_DISPATCH_ECHO_WAIT_MS";
+
+/** Echo window from env; a non-number or a non-positive value keeps the default — a zero window would
+ * call every carried fire unconfirmed, which is the false-alarm shape, not the honest one. */
+export const echoWaitMs = (raw: string | undefined, fallback = ECHO_WAIT_MS_DEFAULT): number => {
+  const n = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+/**
+ * The three outcomes a publish can reach. Neither of the first two is a seat's ack — that row is the
+ * `acked` one. #54: `sent` means PUBACK PLUS the echo of this module's own subscription; a write the
+ * broker answers with a PUBACK and then routes nowhere is `unconfirmed`, because a routing-denied
+ * publish is answered with the same ack as an accepted one (measured on the 0.1.5 live trial: the
+ * ledger held 16 `sent` rows and the room held zero delivery lines).
+ */
+export const DELIVERY = { sent: "sent", failed: "failed", unconfirmed: "unconfirmed" };
+
+/**
+ * The carriage verdict for a fire whose PUBACK came back (#54). PUBACK alone cannot be called
+ * carriage: the observables that separate "accepted and routed" from "accepted and dropped" are the
+ * publisher's OWN subscription echo (mosquitto carries a delivered publish back to it — the trial's
+ * paired positive: the granted leaf answered PUBACK=yes echo-back=YES; the denied leaf never echoed)
+ * and a peer's receipt for the fire's id. The verdict over-claims in neither direction: a carriage
+ * signal IS carriage; no signal is unconfirmed, never proven loss — a slow broker looks identical.
+ */
+export const carriageVerdict = (o: {
+  carriage: "echo" | "ack" | "none";
+  waitMs: number;
+  topic: string;
+  id: string;
+}): { outcome: string; reason: string } =>
+  o.carriage === "echo"
+    ? {
+        outcome: DELIVERY.sent,
+        reason: `broker acknowledged the write (PUBACK) and echoed it back on ${o.topic} — carriage observed on this module's own subscription`,
+      }
+    : o.carriage === "ack"
+      ? {
+          outcome: DELIVERY.sent,
+          reason: `broker acknowledged the write (PUBACK) and a peer's receipt for ${o.id} arrived — carriage observed at the far side`,
+        }
+      : {
+          outcome: DELIVERY.unconfirmed,
+          reason:
+            `PUBACK, no echo or receipt for ${o.id} in ${o.waitMs}ms on ${o.topic}; a routing-denied write is acked then routed nowhere — treat as NOT delivered (slow broker looks identical)`,
+        };
 
 /**
  * Which topic a post leaves on, decided the way the shipped seat decides it (R-3034: the module obeys the
@@ -731,18 +782,20 @@ export const writeTarget = (o: { room: string; nick: string; senderTopic: boolea
 /**
  * The row that says what the BROKER did with a publish, appended after the attempt row it belongs to.
  * The attempt row keeps its write-first place (the failure worth recording is work nobody saw); what no
- * longer exists is a fire whose only state was ever `fired`. `sent` appears on a PUBACK and nowhere else.
+ * longer exists is a fire whose only state was ever `fired`. `sent` appears on PUBACK PLUS echo and
+ * nowhere else (#54); `unconfirmed` is the PUBACK-without-echo row, and the caller passes the verdict's
+ * `outcome` and `reason` so the row speaks with the verdict's own voice.
  */
 export const deliveryRow = (
   base: LedgerRow,
-  o: { ok: boolean; nowMs: number; reason?: string },
+  o: { ok: boolean; nowMs: number; reason?: string; outcome?: string },
 ): LedgerRow => ({
   ...base,
   utc: iso(o.nowMs),
-  outcome: o.ok ? DELIVERY.sent : DELIVERY.failed,
-  reason: o.ok
-    ? "broker acknowledged the write (PUBACK)"
-    : (String(o.reason ?? "").trim() || "no reason recorded").slice(0, 200),
+  outcome: o.outcome ?? (o.ok ? DELIVERY.sent : DELIVERY.failed),
+  reason: o.outcome
+    ? String(o.reason ?? "").slice(0, 200)
+    : (String(o.reason ?? "").trim() || (o.ok ? "broker acknowledged the write (PUBACK)" : "no reason recorded")).slice(0, 200),
 });
 
 // ─── the fire-history table ─────────────────────────────────────────────────────────────────

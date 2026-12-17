@@ -185,14 +185,21 @@ The options:
    lost the lock — an `intake` job's `held` row is the watcher-absent record
    described under **type** above), `skipped` (a missed slot the job said to
    skip), then `sent`
-   — the broker answered the write, which goes out at QoS 1 and is waited for
-   — or `failed` with the cause, and `acked` when the addressee's receipt is
-   seen.
+   — the broker answered the write (QoS 1, waited for) AND a carriage
+   observable arrived inside the echo window: this module's own echo of the
+   line, or the addressee's receipt — or `unconfirmed`: the PUBACK with no
+   echo and no receipt inside the window. A routing-denied write is answered
+   with a PUBACK and routed nowhere, so `unconfirmed` means treat as NOT
+   delivered; a slow broker looks identical from here, so it is unconfirmed,
+   never proven loss (the window is `MQTT_DISPATCH_ECHO_WAIT_MS`, default
+   10000ms) — or `failed` with the cause, and `acked` when the addressee's
+   receipt is seen.
 
    Read the ack rows for what they are. `sent` says the broker received the
-   write; it does not say the line routed anywhere or that anyone saw it, and
-   on some brokers a post the broker's own rules do not route is still
-   answered. The outcome that says a lane saw the line is `acked`, and the
+   write and an observable on the far side proved it routed; a ledger read
+   before #54 said `sent` from the PUBACK alone, and on some brokers a post
+   the broker's own rules do not route is still answered. The outcome that
+   says a lane saw the line is `acked`, and the
    module writes it only when it actually observes the addressee's receipt —
    no receipt observed, no `acked` row, and the question of delivery stays
    open rather than answered. When the addressee is away, the fire is recorded
