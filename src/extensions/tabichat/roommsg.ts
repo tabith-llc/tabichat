@@ -950,6 +950,26 @@ export const expireAcks = (
 /** How many swallowed topics one alarm NAMES before collapsing to a count. Four is a full board. */
 export const ACK_ALARM_MAX = 4;
 
+/**
+ * tabichat#43 — is this watched publish a CONTROL-CHILD write? The alarm's header used to assert that
+ * class for every lost set, and the set is the only honest place to read it from.
+ *
+ * WHY THE TOPIC AND NOT THE `kind` LABEL. The claim being made is about a SUBSCRIPTION (`_ctl/#`),
+ * and a subscription is a fact about topics. `AckWatch.kind` is a free string set at four
+ * registration sites, so deriving the class from it would trust a label to describe the wire. The
+ * topic is what the broker saw: `controlTopic`, `ackTopic` and `adminResultTopic` all build under a
+ * `_ctl` level, while the room sites (`chat/<room>`, `chat/<room>/msg/<nick>`) do not. A future kind
+ * registered on a room topic is therefore described as what it is, not as what its label says.
+ *
+ * The test is a LEVEL test, not a substring: `_ctl` must be a whole level, so a room or a leaf that
+ * merely contains those characters (`chat/_control`, `chat/r/_ctlx`) is not a control topic. One
+ * boundary is named rather than hidden: a room literally named `_ctl` yields `chat/_ctl`, which this
+ * reads as control — and that room collides with the control namespace by construction, so the two
+ * readings agree on the only topic where they could differ.
+ */
+const CONTROL_TOPIC_LEVEL = /(^|\/)_ctl(\/|$)/;
+const isControlTopic = (topic: string): boolean => CONTROL_TOPIC_LEVEL.test(topic ?? "");
+
 export const ackLostLine = (lost: readonly AckWatch[], now: number): string => {
   if (!lost.length) return "";
   // the age of the OLDEST miss is the honest one to quote: it is the longest any of them has been
@@ -964,15 +984,37 @@ export const ackLostLine = (lost: readonly AckWatch[], now: number): string => {
     .map((x) => `"${x.kind}" on ${x.topic} (unconfirmed ${Math.max(0, Math.round(now - x.ts))}ms)`)
     .join("; ");
   const more = lost.length > ACK_ALARM_MAX ? `; +${lost.length - ACK_ALARM_MAX} more this window` : "";
-  return `NOT DELIVERED: ${lost.length} control publish${lost.length > 1 ? "es" : ""} this lane handed ` +
-    `the broker never came back to its own _ctl/# subscription — the broker accepted the bytes and ` +
+  // tabichat#43 — the CLASS of the set is counted from the set. The header used to assert "control
+  // publish" and "its own _ctl/# subscription" over every lost set, including room lines, and the
+  // per-item list below already names each one's own kind and topic. A lane that trusted the header
+  // was sent to read the child-topic grants for a write that was never addressed to one.
+  const ctl = lost.filter((x) => isControlTopic(x.topic)).length;
+  const roomy = lost.length - ctl;
+  const head =
+    ctl === lost.length
+      ? // Every item is a control child, so the subscription claim is true of the whole set.
+        `NOT DELIVERED: ${lost.length} control publish${lost.length > 1 ? "es" : ""} this lane handed ` +
+        `the broker never came back to its own _ctl/# subscription`
+      : ctl === 0
+        ? // No control-child write in the set: no class noun, and no `_ctl/#` claim to make.
+          `NOT DELIVERED: ${lost.length} publish${lost.length > 1 ? "es" : ""} this lane handed the broker ` +
+          `were never confirmed back`
+        : // Mixed: count each class instead of describing the set with one of them.
+          `NOT DELIVERED: ${lost.length} publishes this lane handed the broker were never confirmed back — ` +
+          `${ctl} control-child write${ctl > 1 ? "s" : ""} and ${roomy} room-topic write${roomy > 1 ? "s" : ""}`;
+  // The cause a lane can act on is the broker's grant, and WHICH grant depends on the class above.
+  const advice =
+    ctl > 0
+      ? `Check the broker's acl_file grant for the child topics (docs/broker/acl.conf, item 2, and the ` +
+        `"ACL order can go silently wrong" section of docs/tls-operations.md — cited by heading, ` +
+        `because a line number in a string outlives the edit that moved it).`
+      : `Check the broker's acl_file grant for the topic named above.`;
+  return `${head} — the broker accepted the bytes and ` +
     `dropped them, which is what an ACL refusal at QoS 0 looks like (no error, no close, no ` +
     `broker-log line). Lost: ${named}${more}. Nothing was acknowledged and no peer was told: a ` +
     `receipt in this list was NEVER delivered, so nobody may claim the message it answers arrived, ` +
-    `and an admin outcome in it left the requester staring at a window that will time out. Check ` +
-    `the broker's acl_file grant for the child topics (docs/broker/acl.conf, item 2, and the ` +
-    `"ACL order can go silently wrong" section of docs/tls-operations.md — cited by heading, ` +
-    `because a line number in a string outlives the edit that moved it). A slow broker can look ` +
+    `and an admin outcome in it left the requester staring at a window that will time out. ${advice} ` +
+    `A slow broker can look ` +
     `identical from here, so treat this as "unconfirmed", never as proof.`;
 };
 
