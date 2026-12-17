@@ -1061,25 +1061,38 @@ const watchOffWhy = (off?: WatchOffCause): string =>
         : "no ack watch answered this publish";
 
 /**
- * The answer the waiting publish may give, from the two lists the watchdog keeps. Three faces, and
- * the direction each one fails is the whole design:
+ * The answer the waiting publish may give, from the lists the watchdog keeps. FOUR faces, and the
+ * direction each one fails is the whole design:
  *  * STILL WATCHED — the key is in `pending`, so nothing has come back for it and no verdict is owed
  *    yet; the caller keeps polling until its own deadline answers UNCONFIRMED;
  *  * CONFIRMED — the key left the list and no miss was recorded for it, which after `settleAck`
- *    matches on `ackWatchKey` can only mean ONE frame took it: the echo of this publish itself;
- *  * UNCONFIRMED — a miss was recorded, by the sweep ageing it out OR by the cap evicting it
+ *    matches on `ackWatchKey` can only mean ONE frame took it: the echo of this publish itself — and
+ *    since tabichat#62 the key must ALSO be on the registration record, so "never registered" no
+ *    longer shares this face with "settled and gone";
+ *  * UNCONFIRMED (miss) — a miss was recorded, by the sweep ageing it out OR by the cap evicting it
  *    (finding 2), and both now answer the same way the overflow notice already words it.
- * A blank key answers UNCONFIRMED rather than spinning: an unkeyed publish cannot be proven.
+ *  * UNCONFIRMED (unmatched, #62) — a NON-EMPTY key that matches NO registration refuses with the
+ *    same not-arriving sentence instead of falling through to confirmed. Before #62 "settled" and
+ *    "never existed" were the same state at this seam and both read confirmed, which shipped bytes
+ *    cannot reach today (every caller mints and registers before asking) but a future caller could
+ *    reintroduce silently. One truth table, one function: blank → unconfirmed; pending match →
+ *    watching; recorded miss → unconfirmed; registered-and-gone → confirmed; anything else →
+ *    unconfirmed. The refusal is the NOT-ARRIVING clause `deliveryClause` builds for unconfirmed;
+ *    nothing here claims a loss it cannot see.
  */
 export const deliveryVerdict = (
   key: string,
   pending: readonly AckWatch[],
   lostKeys: ReadonlySet<string>,
+  /** Every key this seat registered for watching, bounded like the watch list. REQUIRED: omitting it
+   *  is how an unmatched key used to read as delivered (tabichat#62). */
+  registered: ReadonlySet<string>,
 ): DeliveryState | "watching" => {
   const k = (key ?? "").trim();
   if (!k) return "unconfirmed";
   if (pending.some((x) => ackWatchKey(x) === k)) return "watching";
-  return lostKeys.has(k) ? "unconfirmed" : "confirmed";
+  if (lostKeys.has(k)) return "unconfirmed";
+  return registered.has(k) ? "confirmed" : "unconfirmed";
 };
 
 /**
