@@ -1633,7 +1633,19 @@ ac4Cell: {
   // silent pass.
   {
     let mainRef = "";
-    for (const cand of ["origin/main", "refs/remotes/origin/main", "colorado/main"]) {
+    // The write side's remote NAME is a property of the clone, not of the repo — and a machine name
+    // written into tracked text is exactly what the venue scan exists to catch (the literal this
+    // block used to carry here was that scan's hit). So the candidates are the two origin shapes
+    // PLUS every main ref the clone actually carries, resolved at runtime from refs/remotes/.
+    const candidates = ["origin/main", "refs/remotes/origin/main"];
+    try {
+      const listed = execFileSync("git", ["for-each-ref", "--format=%(refname)", "refs/remotes/"], { encoding: "utf8", cwd: REPO });
+      for (const r of listed.split("\n")) {
+        const ref = r.trim();
+        if (ref.endsWith("/main")) candidates.push(ref);
+      }
+    } catch { /* a clone with no remotes carries no candidates beyond the two above */ }
+    for (const cand of candidates) {
       try { execFileSync("git", ["rev-parse", "--verify", "--quiet", cand], { encoding: "utf8", cwd: REPO }); mainRef = cand; break; }
       catch { /* next candidate */ }
     }
@@ -1644,7 +1656,7 @@ ac4Cell: {
       check(`AC4 the pin is an ancestor of ${mainRef} — the reachability claim, tested`, anc, true);
     } else {
       notRun++;
-      console.log(`NOT RUN 496 AC4 main-reachability: this clone carries no origin/main or colorado/main ref to judge the pin against — fetch one and rerun; the grid below still ran`);
+      console.log(`NOT RUN 496 AC4 main-reachability: this clone carries no main ref under refs/remotes/ to judge the pin against — fetch the write side's main (resolve the remote by its URL, per repo law) and rerun; the grid below still ran`);
     }
   }
   // Resolve the pin BEFORE mk(): an unreachable base must name itself, not die in a git 128 stack.
