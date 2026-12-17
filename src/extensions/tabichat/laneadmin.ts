@@ -190,8 +190,15 @@ export const HANDOFF_HEAD_BYTES = 8192;
  * one place cannot be audited against another. The site-config path arithmetic is repeated here on
  * purpose: `broker.ts:siteConfigPath` owns it, and importing broker.ts from laneadmin.ts would close
  * a cycle (broker.ts already imports laneadmin.ts).
+ *
+ * tabichat#32 AC3 — the directory-side discard, closed at its source: this used to read ONLY
+ * `dir`/`scratch` out of `resolveResumeDir` and drop the predicate's refusal reason on the floor,
+ * so an unconfigured durable dir and a broken one arrived identically downstream. The resolution
+ * now travels with its reason; `handoffDirs` remains the shipped list-only face over it.
  */
-export const handoffDirs = (env: Record<string, string | undefined> = process.env): string[] => {
+export const handoffDirResolution = (
+  env: Record<string, string | undefined> = process.env,
+): { dirs: string[]; refusal?: string } => {
   let site: Record<string, unknown> | null = null;
   try {
     const p = ((env[SITE_CONFIG_ENV] ?? "").trim() || SITE_CONFIG_DEFAULT).replace(
@@ -204,18 +211,22 @@ export const handoffDirs = (env: Record<string, string | undefined> = process.en
     // No site file is the normal case on a box that never set one. A file that EXISTS and will not
     // parse is already loud at session_start in index.ts; here it only means no site layer.
   }
-  const r = resolveResumeDir(env, site) as { ok: boolean; dir?: string; scratch?: string };
+  const r = resolveResumeDir(env, site) as { ok: boolean; dir?: string; scratch?: string; reason?: string };
   // The cast is here, and not an entry on the approved-error list, on purpose: the scoped tsconfig runs
   // `strict:false`, so a discriminated union does NOT narrow and `r.ok ? r.dir : r.scratch` reports
-  // TS2339 (index.ts reads the same field and its entry is already on that list). This leg adds nothing
-  // to the list, so the read is written the way the checker can see it.
+  // TS2339 (index.ts reads the same field and its entry is already on that list). This leg adds
+  // `reason` to the cast and nothing else, so the reads stay written the way the checker can see them.
   const out = [r.dir ?? r.scratch ?? ""].filter((d) => d !== "");
-  return [...new Set(out)];
+  return { dirs: [...new Set(out)], refusal: r.ok ? undefined : r.reason };
 };
 
+/** The shipped list-only face over `handoffDirResolution` — same bytes as before the split. */
+export const handoffDirs = (env: Record<string, string | undefined> = process.env): string[] =>
+  handoffDirResolution(env).dirs;
+
 export type HandoffAudit =
-  | { audited: true; ok: boolean; picked: string | null; reason: string }
-  | { audited: false; picked: string | null; reason: string };
+  | { audited: true; ok: boolean; picked: string | null; reason: string; dirRefusal?: string }
+  | { audited: false; picked: string | null; reason: string; dirRefusal?: string };
 
 /**
  * Read the handoff the bar is about to admit and check it is a handoff FOR THIS LEG: it must name the
@@ -232,7 +243,7 @@ export type HandoffAudit =
  * the wake pointer already share. This ADDS a bar; it moves no existing one, and it does not touch
  * `RESUME_MIN_BYTES`.
  */
-export const auditHandoff = (opts: {
+export const auditHandoffBase = (opts: {
   nick: string;
   dirs?: readonly string[];
   env?: Record<string, string | undefined>;
@@ -302,6 +313,20 @@ export const auditHandoff = (opts: {
   }
   const v = handoffContentVerdict(r.picked, head, opts.leg ?? currentLeg(env));
   return { audited: true, ok: v.ok, picked: r.picked, reason: v.reason };
+};
+
+/**
+ * tabichat#32 AC3 — the directory-side discard, closed at the seam the ticket names: when the caller
+ * has NOT named dirs, the resolver's refusal rides the audit's result instead of being dropped inside
+ * `handoffDirs`, so the door that speaks a verdict can also speak WHY the durable dir was not used.
+ * A caller that names its own dirs never consults the resolver and carries no refusal field —
+ * resolution did not run, and inventing a reason for it would be the guess this bar refuses.
+ */
+export const auditHandoff = (opts: Parameters<typeof auditHandoffBase>[0]): HandoffAudit => {
+  const a = auditHandoffBase(opts);
+  if (opts.dirs !== undefined) return a;
+  const refusal = handoffDirResolution(opts.env ?? process.env).refusal;
+  return refusal ? { ...a, dirRefusal: refusal } : a;
 };
 
 /**
@@ -1285,7 +1310,15 @@ export const autoRenewVerdict = (opts: {
   if (opts.nick) {
     const env = opts.env ?? process.env;
     const audited = auditHandoff({ nick: opts.nick, env, dirs: opts.dirs });
-    if (audited.audited && !audited.ok) return { ok: false, reason: audited.reason };
+    if (audited.audited && !audited.ok)
+      return {
+        ok: false,
+        // tabichat#32 AC3: when the caller named no dirs, the resolver's refusal rides beside the
+        // sheet verdict — an unconfigured durable dir and a broken one stop arriving identically.
+        reason: audited.dirRefusal
+          ? `${audited.reason} — and the durable handoff dir was refused by its own resolver: ${audited.dirRefusal}`
+          : audited.reason,
+      };
   }
   return { ok: true };
 };
