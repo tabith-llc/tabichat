@@ -116,10 +116,9 @@ build_seat() { # $1 = nick
   local f names
   names=$(shipped_set) || die "no FILES array could be read out of $TOOLS/deploy-tabichat.sh — refusing to build a seat from an empty shipped set"
   [ -n "$names" ] || die "the shipped set parsed empty — refusing to build a seat from nothing"
-  for f in $names package.json; do
-    # package.json is the one name that is NOT in the deploy's FILES array: a seat dir needs the
-    # extension's package metadata to be offered by pi, and the deploy does not move it. It is named
-    # here as this harness's own extra rather than smuggled into a list that is supposed to be derived.
+  for f in $names; do
+    # package.json rides in the deploy's FILES array now (the banner-fix leg decision): the startup
+    # version read consumes it, and a seat dir needs the extension's package metadata offered by pi.
     [ -f "$EXT_SRC/$f" ] || die "$f missing from $EXT_SRC — cannot build a faithful seat"
     cp "$EXT_SRC/$f" "$dir/extensions/tabichat/"
   done

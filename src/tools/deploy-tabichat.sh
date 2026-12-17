@@ -77,7 +77,14 @@ case "$EXT" in
     # both available to one file, and the release asked for the first. Nothing imports it, so the closure
     # check that walks `from "./x.ts"` edges from index.ts is untouched by its presence; it is a sibling
     # that reads the gate, not a node the extension loads.
-    FILES=(mention.ts ctxwarn.ts errnote.ts exitlog.ts roommsg.ts mentionq.ts laneadmin.ts broker.ts tlsopts.ts diaglog.ts roomlog.ts ackauth.ts steer.ts preflight_renew.ts index.ts)
+    #
+    # package.json joins the set by the lead's decision at the banner-fix leg: the startup version read
+    # consumes it, and a file the deployer never moves leaves an installed box showing either nothing or
+    # the operator's oldest hand-copy — a confident wrong string being worse than unknown. It is data,
+    # not a module: no import edge names it, so the closure walk is untouched, and it sits before
+    # index.ts because that entry stays last. The refusal path in the reader stays: a box where the file
+    # is genuinely absent still says why, in words, instead of guessing.
+    FILES=(mention.ts ctxwarn.ts errnote.ts exitlog.ts roommsg.ts mentionq.ts laneadmin.ts broker.ts tlsopts.ts diaglog.ts roomlog.ts ackauth.ts steer.ts preflight_renew.ts package.json index.ts)
     # diaglog.ts joins FILES for the reason recorded above: index.ts IMPORTS it, and a file
     # not listed here never moves — so the deploy would ship an index.ts whose first act is
     # `Cannot find module "./diaglog.ts"` on every lane. test_diaglog_routing.ts ASSERTS both halves
