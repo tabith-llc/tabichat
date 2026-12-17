@@ -51,14 +51,6 @@ def norm_ts(ts):
     return v / 1000.0 if v >= MS_CEILING_S else v
 
 
-def _is_ms_stamp(ts):
-    """True when a raw stamp arrived in the canonical unit and this face read it down to seconds."""
-    try:
-        return float(ts) >= MS_CEILING_S
-    except (TypeError, ValueError):
-        return False
-
-
 def peer_record_wins(prev, incoming):
     """True when `incoming` (status, ts) may replace `prev` (status, ts) or None.
 
@@ -114,18 +106,25 @@ PEERS_INSTRUMENT = (
 def peer_age(seen, now_epoch):
     """How one row was arrived at. Never an age invented from a stamp that cannot be ranked.
 
-    When a beat arrived in the canonical milliseconds unit, the row SAYS SO: the normalization is a
-    reading decision, and a board that silently converted a peer's stamp leaves the next reader unable
-    to tell a converted row from a native one.
+    The row carries the age and NOTHING ELSE (iid 36). It used to append `` [ms stamp, read as
+    ms]`` whenever the beat arrived in the other unit, which was right while only SOME rows could be
+    converted: the note told that reader how to read an exception. On this face every row is
+    converted, because the presence contract stamps epoch milliseconds (docs/wire-format.md), so the
+    note stopped being information and became a constant decorating every row of a board a person
+    reads while staffing lanes.
+
+    The unit is still stated where it can differ per row: the seat's own peers face
+    (``roommsg.ts``'s ``peerAge``) keeps its `` [s stamp, read as ms]`` note, because there a
+    seconds stamp really is the exception. The conversion itself is unchanged — ``norm_ts`` still
+    reads a millisecond stamp down to the second, and this function still refuses to invent an age
+    from a stamp it cannot rank.
     """
     if not seen:
         return "no record"
     _status, at = seen
     if norm_ts(at) <= 0:
         return "no stamp"
-    from_ms = _is_ms_stamp(at)
     age = now_epoch - norm_ts(at)
-    unit = " [ms stamp, read as ms]" if from_ms else ""
     if age < 0:
-        return f"ahead {int(-age)}s{unit}"
-    return f"{int(age)}s{unit}"
+        return f"ahead {int(-age)}s"
+    return f"{int(age)}s"
