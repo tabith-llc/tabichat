@@ -248,12 +248,29 @@ die() { printf 'REFUSED: %s\n' "$*" >&2; exit 1; }
 # which is the lesson deploy-tabichat.sh:85-89 records for the module arrays (a hand-written list drifts).
 GATE_SINKS_SCRATCH=""
 arm_scratch_sinks() {
+  # ARM ONLY WHAT IS UNSET. A value already in the environment — a cell that pointed this variable at
+  # its OWN absolute scratch before the runner started — is left exactly as it came: replacing an
+  # inherited sink would silently reroute that cell's writes to the runner's scratch, which is the
+  # finding flash3 returned against 8b1dffe. The refusal half is unchanged either way: an inherited
+  # RELATIVE or garbage value stays and `require_sink_env` below refuses it, naming the knob.
+  local v need=0
+  for v in MQTT_DIAG_LOG MQTT_EXIT_LOG; do
+    [ -z "${!v:-}" ] && need=1
+  done
+  if [ "$need" = 0 ]; then
+    require_sink_env
+    return 0
+  fi
   [ -n "$GATE_SINKS_SCRATCH" ] && return 0
   GATE_SINKS_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/tabichat-gate-sinks-XXXXXX")" \
     || die "cannot create the gate scratch dir — refusing to run cells that would append to the box's shared logs"
-  MQTT_DIAG_LOG="$GATE_SINKS_SCRATCH/tabichat-diag.log"
-  MQTT_EXIT_LOG="$GATE_SINKS_SCRATCH/lane-exits.log"
-  export MQTT_DIAG_LOG MQTT_EXIT_LOG
+  for v in MQTT_DIAG_LOG MQTT_EXIT_LOG; do
+    [ -n "${!v:-}" ] && continue
+    case "$v" in
+      MQTT_DIAG_LOG) export MQTT_DIAG_LOG="$GATE_SINKS_SCRATCH/tabichat-diag.log" ;;
+      *)             export MQTT_EXIT_LOG="$GATE_SINKS_SCRATCH/lane-exits.log" ;;
+    esac
+  done
   require_sink_env
 }
 # The refusal, and the negative the ticket names: a run whose environment leaves either sink unset (or
