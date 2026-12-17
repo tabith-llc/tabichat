@@ -747,8 +747,9 @@ export const sanitizeAckId = (id: string): string =>
 
 /**
  * Room-post length cap. The owner's own posts are unlimited; agent posts are
- * capped at 2500 (raised from 1500 after three posts bounced at 1500 in
- * one round and a 1,792-character merge order died inside a refused draft). The REFUSAL IS THE POINT AND
+ * capped at 3000 (raised from 1500 after three posts bounced at 1500 in
+ * one round and a 1,792-character merge order died inside a refused draft, then raised again to 3000
+ * because that is where long verdict lines stopped bouncing in practice). The REFUSAL IS THE POINT AND
  * IT IS UNCHANGED: a post over the cap is refused and nothing is published; only the number moved. Room
  * text is read by every lane that picks it up, and a lane can post a whole worklog into the room — one
  * post ran to ~2,600 characters — with nothing measuring it, because the rule to keep room
@@ -757,9 +758,9 @@ export const sanitizeAckId = (id: string): string =>
  *
  * `MQTT_POST_MAX` overrides the cap per lane; 0 or less turns the cap off.
  */
-export const POST_MAX_DEFAULT = 2500;
+export const POST_MAX_DEFAULT = 3000;
 
-/** Cap from MQTT_POST_MAX, default 2500; a non-number keeps the default, <= 0 means no cap. */
+/** Cap from MQTT_POST_MAX, default 3000; a non-number keeps the default, <= 0 means no cap. */
 export const postMax = (raw: string | undefined, fallback = POST_MAX_DEFAULT): number => {
   const n = Number.parseInt(raw ?? "", 10);
   return Number.isFinite(n) ? n : fallback;

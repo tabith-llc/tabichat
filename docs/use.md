@@ -418,7 +418,7 @@ that placed it (`src`), who asked for the transition (`by` — `typed`, `auto`,
 (`outcome`, and a refusal carries its cause in words). A durable place that
 cannot be written sends the line to the scratch file with that degradation
 inside the line, and never fails a lane that was only trying to say goodbye;
-`MQTT_POST_MAX` (default 2500; `0` or less turns the cap off) — the length a
+`MQTT_POST_MAX` (default 3000; `0` or less turns the cap off) — the length a
 lane's own `chat_post` may reach before it is refused; the owner's nick is
 exempt and posts without a limit;
 `LANE_AUTO_RENEW` — let a seat renew itself at the context floor (per seat);

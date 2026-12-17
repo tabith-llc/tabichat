@@ -569,8 +569,10 @@ export default function (pi: ExtensionAPI) {
   const RESUME_DIR = RESUME_RES.ok ? RESUME_RES.dir : RESUME_RES.scratch;
   const RESUME_FALLBACK = RESUME_RES.ok ? "" : RESUME_RES.scratch;
   // room-post length cap — the owner's own posts are exempt; agents are
-  // capped at 2500 (raised from 1500 after three posts bounced in one round and a long merge order
-  // died inside a refused draft; refusal behavior unchanged) — MQTT_POST_MAX overrides per lane, 0 or less turns it off
+  // capped at 3000 (raised from 1500 after three posts bounced in one round and a long merge order
+  // died inside a refused draft, then to 3000; refusal behavior unchanged) — MQTT_POST_MAX overrides
+  // per lane, 0 or less turns it off. The number comes from POST_MAX_DEFAULT so the description a seat
+  // reads and the guard that enforces it cannot disagree.
   const POST_MAX = postMax(process.env.MQTT_POST_MAX);
   // who may interrupt a running lane with a steered mention (steer.ts): the lead and the owner,
   // plus anything the operator adds via MQTT_STEER_NICKS — additive, never subtractive
