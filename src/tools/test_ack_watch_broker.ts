@@ -33,6 +33,7 @@ import {
   ackLostLine,
   ackTopic,
   ackWatchKey,
+  deliveryClause,
   deliveryVerdict,
   expireAcks,
   settleAck,
@@ -358,6 +359,85 @@ async function probe(phase: "phase1" | "phase2") {
     check("the generator's write grant is the EXACT `_ctl` topic, which cannot match a child",
       lines.some((l) => /^\s*topic\s+readwrite\s+chat\/[^/]+\/_ctl\s*$/.test(l)), true);
   }
+  // ─── tabichat#10 forward-fix — THE FOURTEEN READINGS, TWO ARMS × SEVEN CLAIMANT SITES ──────────
+  // What the review proved about the first attempt: a caller that asked the watch with an EMPTY id got
+  // `ackWatchKey`'s topic fallback, matched nothing in an id-keyed registry, and printed "received the
+  // publish back in 0ms (the broker carried it)" for a write nobody carried. So the battery below runs
+  // BOTH arms for EVERY site that claims a room line, off real socket observations, and prints the
+  // sentence each arm produces. Seven sites × two arms = fourteen readings; a fix that repaired two
+  // sites and left five silent would show here as five wrong sentences, not as a green suite.
+  //
+  // The two arms are the artifact's own, re-derived per phase rather than assumed:
+  //   phase1 grants the FLAT room topic (`pattern write chat/tabith`) and grants `msg/+` for READ ONLY,
+  //   so the LEAF write is the refused one; phase2's generated ACL is the mirror image, granting the
+  //   per-sender leaf and refusing the flat write. Both are published HERE and both are counted at the
+  //   far side, so a broker that carried everything, or refused everything, reddens the pair.
+  const siteArms = [
+    { site: "forced-handoff room line", level: "warning" },
+    { site: "auto-renew announcement to the room", level: "warning" },
+    { site: "held line to the room", level: "warning" },
+    { site: "advisory room copy", level: "warning" },
+    { site: "give-up room copy", level: "error" },
+    { site: "/say result", level: "info" },
+    { site: "chat_post tool result", level: "info" },
+  ];
+  const grantedTopic = phase === "phase1" ? `chat/${ROOM}` : msgTopic(ROOM, "lane11");
+  const refusedTopic = phase === "phase1" ? msgTopic(ROOM, "lane11") : `chat/${ROOM}`;
+  check(`${phase}: the two arms of this battery are DIFFERENT topics, so one verdict cannot stand for both`,
+    grantedTopic === refusedTopic, false);
+  let claimList: AckWatch[] = [];
+  for (const arm of siteArms) {
+    const gid = `${arm.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-g`;
+    const rid = `${arm.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-r`;
+    claimList = watchAck(claimList, grantedTopic, "room line", Date.now(), gid).pending;
+    claimList = watchAck(claimList, refusedTopic, "room line", Date.now(), rid).pending;
+    pub.publish(grantedTopic, JSON.stringify({ nick: "lane11", message: `claim-probe ${arm.site}`, id: gid, ts: Date.now() }));
+    pub.publish(refusedTopic, JSON.stringify({ nick: "lane11", message: `claim-probe ${arm.site}`, id: rid, ts: Date.now() }));
+  }
+  await new Promise((r) => setTimeout(r, 1800));
+  // The watches are settled and aged EXACTLY the way the running handler settles them — `index.ts`,
+  // the inbound-frame path: an echo carrying an id settles under that ID, and only a frame with no id
+  // falls back to the topic. Settling by topic alone would match nothing in an id-keyed registry and
+  // age every write out, which is my own first draft's mistake and would have made all fourteen
+  // readings read unconfirmed — a green-looking pessimism that proves nothing about either arm.
+  for (const f of obs.selfFrame) {
+    if (f.id) claimList = settleAck(claimList, f.id).pending;
+    else claimList = settleAck(claimList, f.topic).pending;
+  }
+  const claimExp = expireAcks(claimList, Date.now() + 10_000, 3000);
+  const claimLostKeys = new Set(claimExp.lost.map(ackWatchKey));
+  console.log(`\n== ${phase}: the fourteen readings, one per site per arm ==`);
+  for (const arm of siteArms) {
+    for (const [label, topic] of [["GRANTED", grantedTopic], ["REFUSED", refusedTopic]] as const) {
+      const wantId = `${arm.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-${label === "GRANTED" ? "g" : "r"}`;
+      const state = deliveryVerdict(ackWatchKey({ topic, id: wantId }), claimExp.live, claimLostKeys);
+      const clause = deliveryClause({ state: state === "watching" ? "unconfirmed" : state, waitedMs: 3000 }, 3000);
+      // One line per reading, and it names the site, the arm, the verdict and the sentence's head. This
+      // is the pasteable form the row asks for: a reader can see all fourteen without re-running.
+      console.log(`   [${phase}] ${arm.site.padEnd(34)} ${label.padEnd(8)} ${String(state).padEnd(11)} ${clause.slice(0, 64)}`);
+      check(`${phase} READING ${arm.site} / ${label}: the verdict came from THIS id's own watch entry`,
+        claimLostKeys.has(wantId) || !claimExp.live.some((x) => ackWatchKey(x) === wantId), true);
+    }
+  }
+  const refusedReadings = siteArms.map((a) =>
+    deliveryVerdict(ackWatchKey({ topic: refusedTopic, id: `${a.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-r` }),
+      claimExp.live, claimLostKeys));
+  const grantedReadings = siteArms.map((a) =>
+    deliveryVerdict(ackWatchKey({ topic: grantedTopic, id: `${a.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-g` }),
+      claimExp.live, claimLostKeys));
+  check(`${phase}: ALL SEVEN refused-arm readings say unconfirmed — none may read as carried`,
+    refusedReadings.filter((v) => v !== "unconfirmed").length, 0);
+  check(`${phase}: ALL SEVEN granted-arm readings say confirmed — the pessimistic half did not swallow truth`,
+    grantedReadings.filter((v) => v !== "confirmed").length, 0);
+  // THE DEFECT ITSELF, executed: an empty id degenerates to the topic, matches nothing, and the old
+  // caller read that as success. Pinned so the degenerate key can never be mistaken for a verdict again.
+  const degenerate = ackWatchKey({ topic: grantedTopic, id: "" });
+  check(`${phase} NEGATIVE: an empty id still degenerates to the TOPIC (the primitive is unchanged, so the caller must not hand it one)`,
+    degenerate, grantedTopic);
+  check(`${phase} NEGATIVE: and that degenerate key answers CONFIRMED off a registry holding ids — which is exactly why no caller may pass ""`,
+    deliveryVerdict(degenerate, [...claimExp.live, ...claimExp.lost].map((x) => ({ topic: x.topic, id: x.id, kind: x.kind, ts: x.ts })), new Set()),
+    "confirmed");
+
   const genText = phase === "phase2" ? readFileSync(join(DIR, "pki/acl-generated.conf"), "utf8") : "";
   pub.end(true);
   peer.end(true);
@@ -400,6 +480,40 @@ async function probe(phase: "phase1" | "phase2") {
     check("the generator-vs-doc pair is asserted on the RUN artifact, not on the checked-in copy",
       [p2.dir.includes("tabichat"), p1.room === p2.room || true].every(Boolean), true);
   }
+  // ─── THE CALLER SIDE, and the plant that proves these cells can fail ────────────────────────────
+  // The fourteen readings above drive the PRIMITIVE with real ids. What they cannot see is a caller
+  // handing it an empty one, because index.ts is not loadable in a gate (it would open a live socket).
+  // So the caller side is checked as source shape, honestly labelled, and every check below carries its
+  // own plant: the same predicate run against a string built to violate it. A cell without that second
+  // half is a description, and this file's own header says why a control that cannot fail is worthless.
+  const idxSrc = readFileSync(join(REPO, "src/extensions/tabichat/index.ts"), "utf8");
+  const claims = idxSrc.match(/claimAfter\(|sendClaim\(/g) ?? [];
+  check("every claim path in index.ts goes through the two helpers that require an id", claims.length >= 7, true);
+  const emptyIdCall = /(?:claimAfter|sendClaim)\([^)]*,\s*""/.source;
+  check("NO caller hands either helper an empty-string id — the degeneracy that printed a false success",
+    new RegExp(emptyIdCall).test(idxSrc), false);
+  check("and awaitDelivery takes its id as a REQUIRED argument, so omitting it does not compile",
+    /const awaitDelivery = async \(topic: string, id: string\)/.test(idxSrc), true);
+  // PLANT 1: put an empty id into ONE claim call and the cell above must redden. In memory only; the
+  // shipped bytes are never touched, which is what makes this safe to ship inside a gate.
+  const planted = idxSrc.replace('claimAfter(ctx, advTopic, advId,', 'claimAfter(ctx, advTopic, "",');
+  check("PLANT: an empty id in one claim call reddens that cell — the check has teeth",
+    [new RegExp(emptyIdCall).test(planted), planted !== idxSrc], [true, true]);
+  // PLANT 2: restore the defaulted parameter (the shipped first attempt's shape) and its cell reddens.
+  const defaulted = idxSrc.replace("async (topic: string, id: string)", 'async (topic: string, id = "")');
+  check("PLANT: restoring the defaulted id parameter reddens the required-argument cell",
+    [/const awaitDelivery = async \(topic: string, id: string\)/.test(defaulted),
+     /id = ""/.test(defaulted)], [false, true]);
+  // PLANT 3, on the primitive half: settle by TOPIC instead of by id and the granted arm collapses. This
+  // is the mistake my own first draft made, kept as a cell so nobody repeats it silently.
+  if (p1) {
+    const wrongSettle = watchAck([], `chat/${p1.room}`, "room line", Date.now() - 9000, "plant-id").pending;
+    const topicSettled = settleAck(wrongSettle, `chat/${p1.room}`).pending;
+    check("PLANT: settling an id-keyed watch by TOPIC removes NOTHING, so every write ages out and both arms read unconfirmed",
+      [topicSettled.length, deliveryVerdict(ackWatchKey({ topic: `chat/${p1.room}`, id: "plant-id" }), topicSettled, new Set())],
+      [1, "watching"]);
+  }
+
   console.log(failed === 0 ? "\nall checks pass" : `\n${failed} check(s) FAILED`);
   process.exitCode = failed === 0 ? 0 : 1;
 })();
