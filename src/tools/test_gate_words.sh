@@ -161,8 +161,54 @@ exit 9\n' > "$dest/src/tools/$f"
   AIM_TAKEN="$aim"
   git -C "$dest" config core.hooksPath "$aim"
   git -C "$dest" add -A >/dev/null
-  git -C "$dest" commit -q -m "base: the tree under test" >/dev/null
+  local vver vday; plate_release_state "$dest"; vver="$PLATE_VER"; vday="$PLATE_DAY"
+  if [ -n "$vday" ]; then
+    GIT_AUTHOR_DATE="${vday}T12:00:00-07:00" GIT_COMMITTER_DATE="${vday}T12:00:00-07:00" \
+      git -C "$dest" commit -q -m "base: the tree under test" >/dev/null
+  else
+    git -C "$dest" commit -q -m "base: the tree under test" >/dev/null
+  fi
   git -C "$dest" branch dev HEAD   # check_attributions.sh resolves its base from a published line
+  tag_fixture_clone "$dest"
+}
+# THE PLATE THIS TREE DECLARES. Read fresh every run so a version bump tracks itself: nothing here hardcodes a
+# release that happened, and the real repository keeps its own history — this only says what a fixture clone's
+# clock should read when the harness builds one.
+plate_release_state() { # $1 = a tree dir; sets PLATE_VER / PLATE_DAY
+  PLATE_VER=""; PLATE_DAY=""
+  [ -f "$1/README.md" ] || return 0
+  PLATE_VER=$(sed -n 's/.*Current release: *\([0-9][0-9.]*\), released *\([0-9][0-9-]*\).*/\1/p' "$1/README.md" | head -1)
+  PLATE_DAY=$(sed -n 's/.*Current release: *\([0-9][0-9.]*\), released *\([0-9][0-9-]*\).*/\2/p' "$1/README.md" | head -1)
+  return 0
+}
+# ------------------------------------------------------------------ the fixture's release state
+# WHY THE CLONE CARRIES A RELEASE STATE. `build_clone` extracts `git archive HEAD`, so the clone starts with no
+# `.git` at all and this function hands it one commit made NOW — which means two things were structurally
+# impossible in any fixture: a tag could not exist, and the day a tag resolved to could only be today.
+# `test_release_line.py` takes its denominator from the newest release TAG (its own docstring: "The declared
+# version is the newest release tag") and compares that day against the README plate in America/Denver. On an
+# untagged face it answers `FACE: this repository carries no release tag`; dated-but-untagged it answers
+# `README top line dates '2026-12-05' but the tag for 0.1.5 is '2026-12-16'`. Both measured, both rc 1, while
+# the same file answers rc 0 in the real repository that carries tags. CASE 8(d) runs the SHIPPED python roster
+# and asserts rc 0, so that cell was unreachable on EVERY box once paho was provisioned — not a host
+# difference, a state the fixture was never constructed to hold. Same family as the order-18 finding.
+#
+# MEASURED, and it decided the shape: tagging alone is NOT enough. The day the gate derives comes off the
+# tagged COMMIT, so an annotated tag carrying the right committer date over a commit made today still reads
+# today's Denver day. The base commit therefore has to BE dated, and the tag follows it.
+#
+# WHAT IS NOT DONE HERE. No shipped gate is edited, excluded or narrowed: this is state the fixture supplies
+# for itself, `test_release_line.py` runs exactly as shipped and stays free to refuse it, and no cell's
+# expectation changed. Version and day are read from the tree's own README plate each run, so a bump tracks
+# itself; the real repository keeps its own history untouched and every clone is a throwaway. Noon-local keeps
+# the derived Denver day equal to the printed day on either side of the DST change. With no plate to model the
+# clone is left exactly as it was, and the gate says so rather than being handed an invented version.
+tag_fixture_clone() { # $1 = a clone dir
+  local dest="$1"
+  [ -n "$PLATE_VER" ] && [ -n "$PLATE_DAY" ] || return 0
+  git -C "$dest" tag --list "$PLATE_VER" | grep -qx "$PLATE_VER" && return 0
+  GIT_COMMITTER_DATE="${PLATE_DAY}T12:00:00-07:00" \
+    git -C "$dest" tag -a "$PLATE_VER" -m "release $PLATE_VER" >/dev/null 2>&1 || true
 }
 # The commit-msg arm check, run against a throwaway clone this harness aims, in the config world above.
 # It is C's (iid 13, the check whose rc 1 made 13 of these cells red), so a tree that does not carry it yet
