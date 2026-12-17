@@ -133,7 +133,15 @@ case "$EXT" in
     # race, and a routing-denied write (PUBACK yes, route nowhere) must stay `unconfirmed`, observed at
     # the far side. No truth table can produce the ordering fact it exists for. Owner-scoped fixture,
     # teardown on every path, so it is docker-dependent and stays out of GATES for the reason above.
-    PHYSICAL+=(test_dispatch_echo_broker.ts)    ;;
+    PHYSICAL+=(test_dispatch_echo_broker.ts)
+    # tabichat#50: the fan-out/receipt-agreement cell. A to="all" publish emitted the way the renew
+    # path emits its hold must be heard by EVERY subscribed lane and draw one receipt per subscriber,
+    # measured at the far side on a real broker, with a control publish in the same window and a
+    # decoy receipt under a different id — the ticket's own words: without this cell, "the hold was
+    # published" is a sender-journal statement, not a fleet fact, and a broadcast that fans out to
+    # nobody passes every test the suite has. Same docker-dependent membership reason as every member
+    # above: a deploy gate must not depend on a broker no lane owns.
+    PHYSICAL+=(test_broadcast_fanout_broker.ts)    ;;
   fs-gate)
     FILES=(fsrules.ts index.ts)
     LOADCHECK=(index.ts)
