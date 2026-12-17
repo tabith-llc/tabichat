@@ -539,6 +539,15 @@ if [ "$gates" = 1 ]; then
   # numbered section refuses, the identical bytes in an older published section do not). POSIX sh, both
   # files, and `sh -n` was run on each because this loop consults `sh`.
   SHGATES+=(check_changelog_headings.sh test_changelog_headings.sh)
+  # tabichat#12: the real load of index.ts THROUGH PI joins the stage. Every other member reads the entrypoint
+  # as text or transpiles it; bun build was measured rc 0 on bytes pi refuses, and bun's importer LOADED the
+  # known-bad specimen where pi's loader raised ParseError — so the class the 2026-10-24 outage walked through
+  # needed a gate whose judge IS the runtime loader. The member stages the tree against a resolvable
+  # node_modules, keeps MQTT_TLS_CAFILE unset on purpose (it binds a scratch room and never the wire), decides
+  # on the LOAD lines and not on rc, records the four traps beside its own body, and refuses loudly when it
+  # cannot run — a gate that did not run never reads as passed. Appended with += because the registrations
+  # above are pinned by exact text elsewhere and wiring must not re-aim them.
+  SHGATES+=(check_extension_load.sh)
   # AN EMPTY SHELL-GATE ARRAY IS NOT AN EMPTY RUN (the class a prior leg closed for FILES and LOADCHECK).
   # Measured here: every `SHGATES`/`SHGATES+=` registration line emptied to `()` gave rc 0, 29 gate lines,
   # zero shell gates, and `deployed set complete and identical` — ten checks deleted, nothing said so. A census
