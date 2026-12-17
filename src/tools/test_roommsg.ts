@@ -1044,12 +1044,79 @@ check("NEGATIVE: nothing is collapsed at the cap boundary — no '+N more' when 
   al2.includes("more this window"), false);
 const over = Array.from({ length: ACK_ALARM_MAX + 2 }, (_, i) => ({ topic: `t${i}`, kind: `k${i}`, ts: T0 + i }));
 const alOver = ackLostLine(over, T0 + ACK_WATCH_DEFAULT_MS);
+// tabichat#43: this fixture's topics (`t0`…`t5`) carry no `_ctl` level, so the set is NOT a control
+// set and the header must not call it one. The count clause is what this cell is about, so it is
+// asserted in the class-neutral form — and the absent class noun is asserted beside it, which is
+// stronger than the old cell that read `"6 control publishes"` off these same non-control topics.
 check("and ABOVE the cap it names the first four and COUNTS the rest, so the total is never lost",
   [alOver.includes(`"k0" on t0`), alOver.includes(`"k${ACK_ALARM_MAX - 1}" on t${ACK_ALARM_MAX - 1}`),
     // the NEGATIVE half of the same clause: the entries past the cap are NOT named — and if this
     // asserted the opposite it would be checking that the cap does not exist.
     !alOver.includes(`t${ACK_ALARM_MAX}`), alOver.includes(`+2 more this window`),
-    alOver.includes(`${over.length} control publishes`)].every(Boolean), true);
+    alOver.includes(`${over.length} publishes`)].every(Boolean), true);
+
+// ─── tabichat#43 THE ALARM NAMES ITS OWN CLASS ────────────────────────────────────────────────
+// The header used to assert "control publish" and "its own _ctl/# subscription" over EVERY lost set,
+// while the per-item list below it named whatever kind each watch actually carried. A room line that
+// never came back was therefore reported as a swallowed control write, and the advice sent the lane
+// to the child-topic grants for a write that was never addressed to one. The class is now counted
+// from the set. AC2 is the mixed and pure faces; AC3 is the paired negative that proves AC2 can fail.
+console.log("\n== #43 the alarm names the class of the set it was given ==");
+const ROOM_T = "chat/tabith";
+const mixed = ackLostLine(
+  [
+    { topic: ROOM_T, kind: "room line", id: "m1", ts: T0 },
+    { topic: "chat/tabith/_ctl/lane4/admin/m2", kind: "admin outcome", ts: T0 + 1 },
+  ],
+  T0 + ACK_WATCH_DEFAULT_MS,
+);
+check("AC2 MIXED: one room line and one admin outcome are NOT described by one class",
+  [mixed.includes("1 control-child write"), mixed.includes("1 room-topic write")].every(Boolean), true);
+check("AC2 MIXED: and the sentence does not claim the `_ctl/#` subscription for the whole set",
+  mixed.includes("_ctl/#"), false);
+check("AC2 MIXED: both items are still named with their OWN kind and topic",
+  [mixed.includes(`"room line" on ${ROOM_T}`),
+    mixed.includes(`"admin outcome" on chat/tabith/_ctl/lane4/admin/m2`)].every(Boolean), true);
+const pureRoom = ackLostLine([{ topic: ROOM_T, kind: "room line", id: "r1", ts: T0 }], T0 + ACK_WATCH_DEFAULT_MS);
+check("AC2 PURE: a lost set with no control-child write carries no class noun and no `_ctl/#` claim",
+  [pureRoom.includes("control publish"), pureRoom.includes("_ctl/#")], [false, false]);
+check("AC2 PURE: and the advice stops pointing at the child-topic grants, naming the topic instead",
+  [pureRoom.includes("acl_file grant for the topic named above"),
+    pureRoom.includes("acl.conf, item 2")], [true, false]);
+// AC3 — the paired negative. Without this cell the two above could pass by deleting the true case:
+// a header that never says "control publish" would satisfy AC2 and destroy the alarm's real use.
+const pureCtl = ackLostLine(
+  [
+    { topic: ctlT, kind: "delivery receipt", ts: T0 },
+    { topic: "chat/tabith/_ctl/lane4/admin/m2", kind: "admin outcome", ts: T0 + 1 },
+  ],
+  T0 + ACK_WATCH_DEFAULT_MS,
+);
+check("AC3 NEGATIVE: a set of only control-child writes STILL reads as control publishes and STILL names `_ctl/#`",
+  [pureCtl.includes("2 control publishes"), pureCtl.includes("_ctl/#"),
+    pureCtl.includes("acl.conf, item 2")].every(Boolean), true);
+check("AC3 NEGATIVE: one control-child write is singular, not a plural claim over one item",
+  ackLostLine([{ topic: ctlT, kind: "delivery receipt", ts: T0 }], T0 + ACK_WATCH_DEFAULT_MS)
+    .includes("1 control publish this lane handed"), true);
+// The class is read off the TOPIC, not off the free-string `kind` label: a watch labelled as a
+// control kind but registered on a room topic is described as what the broker saw.
+check("#43 the class follows the topic, not the label: a `kind` that says control on a room topic is a room write",
+  ackLostLine([{ topic: ROOM_T, kind: "control request", ts: T0 }], T0 + ACK_WATCH_DEFAULT_MS)
+    .includes("control publish"), false);
+// The level test, both directions: `_ctl` must be a whole LEVEL, so a leaf that merely CONTAINS the
+// characters is not a control topic — and a substring version of the predicate would say it is.
+check("#43 NEGATIVE: a topic that merely CONTAINS the characters is not a control topic",
+  [ackLostLine([{ topic: "chat/tabith/_ctlx/y", kind: "room line", ts: T0 }], T0 + ACK_WATCH_DEFAULT_MS)
+     .includes("_ctl/#"),
+    ackLostLine([{ topic: "chat/tabith/msg/_control", kind: "room line", ts: T0 }], T0 + ACK_WATCH_DEFAULT_MS)
+     .includes("_ctl/#")], [false, false]);
+// And the boundary the predicate DOCUMENTS rather than hides: `_ctl` as a trailing level IS the
+// control namespace, so `chat/tabith/msg/_ctl` reads as control. A room that ends in that level
+// collides with the control tree by construction, and the two readings agree on the only topic
+// where they could differ — stated here so the next reader does not find it by accident.
+check("#43 the documented boundary: `_ctl` as a whole level IS control, trailing or leading",
+  ackLostLine([{ topic: "chat/tabith/msg/_ctl", kind: "room line", ts: T0 }], T0 + ACK_WATCH_DEFAULT_MS)
+    .includes("_ctl/#"), true);
 
 const re = watchAck(w1.pending, ctlT, "delivery receipt", T0 + 500);
 check("a re-publish of the SAME topic replaces its own watch instead of stacking two alarms",
