@@ -64,6 +64,7 @@ import { addressedTo, hasAddress } from "./mention.ts";
 // One direction only: ctxwarn.ts imports NOTHING (tools/test_ctxwarn.ts runs it
 // standalone), and laneadmin.ts is imported by ctxwarn's own callers, so this edge cannot cycle.
 import {
+  ctxWarnTargets,
   currentLeg,
   handoffContentVerdict,
   legInHead,
@@ -1325,6 +1326,69 @@ export const autoRenewVerdict = (opts: {
     if (audited.audited && !audited.ok) return { ok: false, reason: audited.reason };
   }
   return { ok: true };
+};
+
+/**
+ * iid 48 — whether a HELD auto-renew verdict also goes to the room, not only to the stalled
+ * seat's own terminal.
+ *
+ * The held state is one the room acts on: a seat whose per-boot allowance is spent and a seat
+ * ignoring its own policy look identical from outside, and the lead — who must choose between
+ * the two answers — reads the room, not the seat's terminal. The success branch has always
+ * published; this predicate governs the held branch alone, and only whether to publish on THIS
+ * tick.
+ *
+ * Every conjunct is a refusal to publish, and the truth table is tested in
+ * tools/test_laneadmin.ts: not armed, already renewed this boot, no reading yet, under the
+ * floor, a verdict that PASSED, or this boot already published for this seat — any one keeps
+ * the line terminal-only. Once per boot per seat is the ceiling: a held state persists across
+ * ticks, and the same room line unbounded is noise, not signal.
+ */
+export const autoRenewHeldFleetLine = (opts: {
+  armed: boolean;
+  renewedThisBoot: boolean;
+  percent: number | null;
+  floorPct: number;
+  verdictOk: boolean;
+  heldPublishedThisBoot: boolean;
+}): boolean =>
+  opts.armed &&
+  !opts.renewedThisBoot &&
+  opts.percent !== null &&
+  Number.isFinite(opts.percent) &&
+  opts.percent >= opts.floorPct &&
+  !opts.verdictOk &&
+  !opts.heldPublishedThisBoot;
+
+/**
+ * iid 48 forward-fix — WHO the held line addresses, and the line itself. ONE place, because the
+ * first shipped version spelled the addressee inline and got it wrong: it named the lead alone,
+ * while the ticket's fix shape and BOTH sibling room lines address lead AND owner. The lead is the
+ * actor the row names, so the booked class was closed — but the owner-visibility the shape asks for
+ * was dropped, and a spelling inside a template literal is the one place a reviewer cannot trip over.
+ *
+ * The addressees come from `ctxWarnTargets`, the SAME call the FORCED HANDOFF line makes, so the two
+ * cannot drift: that call resolves to `[lead, owner]` for any seat and to `[owner]` for the lead
+ * itself, which is the rule worth keeping — a line does not @ its own author. Rebuilding that list
+ * here by hand would be a second policy that can disagree with the first.
+ *
+ * PURE, and deliberately so: the gate EXECUTES this and reads the string, instead of grepping
+ * index.ts for a nickname. `autoRenewHeldFleetLine` above still owns WHETHER to publish; this owns
+ * WHAT is said when it does.
+ */
+export const autoRenewHeldRoomLine = (opts: {
+  /** the stalled seat — the subject of the line, and the one whose nick picks the addressee list */
+  nick: string;
+  ownerNick: string;
+  percent: number | null;
+  /** the refusal reason the seat's own terminal already shows, verbatim */
+  reason: string;
+}): string => {
+  const heads = ctxWarnTargets(opts.nick, opts.ownerNick).map((t) => `@${t}`).join(" ");
+  return (
+    `${heads} ${opts.nick} auto-renew HELD at ${Math.floor(opts.percent ?? 0)}% — ${opts.reason}. ` +
+    `Room-visible so a spent allowance is not read as an ignored policy; the admin renew route still answers.`
+  );
 };
 /**
  * THE WAKE ACT, factored out so it can be EXECUTED by the gate instead of grepped for.

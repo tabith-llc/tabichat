@@ -68,6 +68,10 @@ import {
   resolveAutoRenew,
   resolveAutoRenewLayered,
   autoRenewVerdict,
+  autoRenewHeldFleetLine,
+  // iid 48 forward-fix — the held line's ADDRESSEE list and its text, so the cells below can EXECUTE
+  // the addressing instead of grepping index.ts for a nickname.
+  autoRenewHeldRoomLine,
   renewInFlightRefusal,
   RENEW_INFLIGHT_MAX_MS,
   renewSettledRefusal,
@@ -91,6 +95,10 @@ import {
 } from "../extensions/tabichat/laneadmin.ts";
 // PART B imports the matcher and its stat type from ctxwarn.ts, where they live.
 import {
+  ctxWarnTargets,
+  // The lead's nick is a shipped constant, not a string this file may invent: the addressing cells
+  // below compare against it, and a literal here would keep green while the constant moved.
+  LEAD_NICK,
   pickResumeHandoff,
   RESUME_MIN_BYTES,
   RESUME_SCAN_MAX,
@@ -872,6 +880,39 @@ check("the floor refusal says WHY a cheap renew is not free", autoRenewVerdict({
 check("exactly AT the floor is over it (boundary, not vibe)", autoRenewVerdict({ ...AR_BASE, percent: 75, floorPct: 75 }), { ok: true });
 check("no handoff = refuse, even armed and over floor", autoRenewVerdict({ ...AR_BASE, resumeWritten: false }).ok, false);
 check("the handoff refusal says what would be lost", autoRenewVerdict({ ...AR_BASE, resumeWritten: false }).reason.includes("erase"), true);
+
+// iid 48 — the held verdict's room-visibility predicate: when does the held state reach the room,
+// not only the seat's terminal. Positive plus every conjunct's paired negative, and the boundary.
+const HELD_BASE = { armed: true, renewedThisBoot: false, percent: 80, floorPct: 75, verdictOk: false, heldPublishedThisBoot: false };
+check("held + at floor + first time = the room sees it", autoRenewHeldFleetLine(HELD_BASE), true);
+check("exactly AT the floor still publishes (boundary, same edge as the verdict)", autoRenewHeldFleetLine({ ...HELD_BASE, percent: 75 }), true);
+check("NEGATIVE: under the floor publishes nothing", autoRenewHeldFleetLine({ ...HELD_BASE, percent: 74 }), false);
+check("NEGATIVE: not armed publishes nothing", autoRenewHeldFleetLine({ ...HELD_BASE, armed: false }), false);
+check("NEGATIVE: already renewed this boot publishes nothing", autoRenewHeldFleetLine({ ...HELD_BASE, renewedThisBoot: true }), false);
+check("NEGATIVE: no reading yet publishes nothing", autoRenewHeldFleetLine({ ...HELD_BASE, percent: null }), false);
+check("NEGATIVE: a verdict that PASSED publishes nothing — the success branch owns that line", autoRenewHeldFleetLine({ ...HELD_BASE, verdictOk: true }), false);
+check("NEGATIVE: already published this boot publishes nothing — once per boot per seat is the ceiling", autoRenewHeldFleetLine({ ...HELD_BASE, heldPublishedThisBoot: true }), false);
+
+// iid 48 FORWARD-FIX — WHO the held line addresses. The first shipped version spelled the lead's nick
+// inside a template literal in index.ts and named the lead alone; the ticket's fix shape and both
+// sibling room lines address lead AND owner. The addressees now come from `ctxWarnTargets`, the same
+// call the FORCED HANDOFF line makes, and these cells EXECUTE that function rather than grep for a nick.
+const HELD_LINE = autoRenewHeldRoomLine({ nick: "lane11", ownerNick: "owner1", percent: 80, reason: "no RESUME file for this seat yet" });
+const headsOf = (line: string): string[] => line.split(" ").filter((w) => w.startsWith("@"));
+check("the held line names BOTH actors — lead and owner — for any seat that is not the lead",
+  headsOf(HELD_LINE).sort(), [`@${LEAD_NICK}`, "@owner1"].sort());
+check("...and it is the SAME list ctxWarnTargets resolves, not a second policy that happens to agree today",
+  headsOf(HELD_LINE), ctxWarnTargets("lane11", "owner1").map((t) => `@${t}`));
+// The paired negative that keeps the alignment honest: the rule is not "always write two nicks", it is
+// the shipped one — a line does not @ its own author. Hard-coding both names would pass the cell above
+// and fail this one.
+check("NEGATIVE: the LEAD's own held line does not @ the lead — it names the owner alone",
+  headsOf(autoRenewHeldRoomLine({ nick: LEAD_NICK, ownerNick: "owner1", percent: 80, reason: "r" })), ["@owner1"]);
+check("the line still carries the seat, the reading, the seat's own reason, and what to do next",
+  [HELD_LINE.includes("lane11 auto-renew HELD at 80%"), HELD_LINE.includes("no RESUME file for this seat yet"), HELD_LINE.includes("admin renew route still answers")],
+  [true, true, true]);
+check("a missing reading prints 0%, never NaN or undefined",
+  autoRenewHeldRoomLine({ nick: "lane11", ownerNick: "owner1", percent: null, reason: "r" }).includes("HELD at 0%"), true);
 check("second time this boot = refuse (no renew loop)", autoRenewVerdict({ ...AR_BASE, renewedThisBoot: true }).ok, false);
 check("the loop refusal names the cap", autoRenewVerdict({ ...AR_BASE, renewedThisBoot: true }).reason.includes("once this boot"), true);
 check("no context reading yet = refuse", autoRenewVerdict({ ...AR_BASE, percent: null }).ok, false);

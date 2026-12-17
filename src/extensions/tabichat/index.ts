@@ -113,6 +113,8 @@ import {
   parseSiteConfig,
   resolveAutoRenewLayered,
   autoRenewVerdict,
+  autoRenewHeldFleetLine,
+  autoRenewHeldRoomLine,
   renewInFlightRefusal,
   renewSettledRefusal,
   controlChannelOf,
@@ -265,6 +267,10 @@ import {
 const RENEW_INFLIGHT_KEY = Symbol.for("tabichat.renewInflight");
 const RENEW_SETTLED_KEY = Symbol.for("tabichat.renewSettled");
 const AUTO_RENEWED_KEY = Symbol.for("tabichat.autoRenewed");
+// iid 48: seats whose HELD auto-renew verdict the room has already been told this boot — same
+// globalThis keying as AUTO_RENEWED (the factory re-runs on session replacement), so the room
+// line is bounded at once per seat per boot.
+const AUTO_RENEW_HELD_PUBLISHED_KEY = Symbol.for("tabichat.autoRenewHeldPublished");
 
 /**
  * The cause string off a `{ ok: true } | { ok: false; reason: string }` verdict, read without adding
@@ -1418,6 +1424,8 @@ export default function (pi: ExtensionAPI) {
   const RENEW_SETTLED = ((globalThis as Record<PropertyKey, unknown>)[RENEW_SETTLED_KEY] ??=
     new Map<string, number>()) as Map<string, number>;
   const AUTO_RENEWED = ((globalThis as Record<PropertyKey, unknown>)[AUTO_RENEWED_KEY] ??=
+    new Set<string>()) as Set<string>;
+  const HELD_PUBLISHED = ((globalThis as Record<PropertyKey, unknown>)[AUTO_RENEW_HELD_PUBLISHED_KEY] ??=
     new Set<string>()) as Set<string>;
   // tabichat#5 — the control-line ledger. PROCESS-scoped for the same reason #3 made the renew
   // stores process-scoped: the factory body re-runs on every session replacement, so a closure Map
@@ -2900,6 +2908,34 @@ export default function (pi: ExtensionAPI) {
     // ignored its own policy. Under the floor is not — that would print on every turn forever.
     if (autoRenewArmed && !AUTO_RENEWED.has(nick) && (s.percent ?? 0) >= CTX_FORCE && !arv.ok)
       ctx.ui.notify(`[tabichat][renew] auto-renew held: ${arv.reason}`, "warning");
+    // iid 48: the held verdict ALSO reaches the room, not only the seat's own terminal — a spent
+    // allowance and an ignored policy look identical from outside, and the lead reads the room.
+    // The decision is a pure function (laneadmin.ts:autoRenewHeldFleetLine, both truth-table
+    // halves tested), the same reuse shape the verdict above states: the action publishes what
+    // the predicate allows, bounded at once per boot per seat, carrying the reason the seat sees.
+    if (
+      client &&
+      room &&
+      autoRenewHeldFleetLine({
+        armed: autoRenewArmed,
+        renewedThisBoot: AUTO_RENEWED.has(nick),
+        percent: s.percent ?? null,
+        floorPct: CTX_FORCE,
+        verdictOk: arv.ok,
+        heldPublishedThisBoot: HELD_PUBLISHED.has(nick),
+      })
+    ) {
+      HELD_PUBLISHED.add(nick);
+      // iid 48 forward-fix: the ADDRESSEE list comes from the same call the FORCED HANDOFF line makes
+      // (`ctxWarnTargets(nick, OWNER_NICK)` via laneadmin.ts:autoRenewHeldRoomLine), so this line and
+      // its two siblings cannot drift apart again. The first shipped version spelled `@lead` inline.
+      publishRoom({
+        nick,
+        message: autoRenewHeldRoomLine({ nick, ownerNick: OWNER_NICK, percent: s.percent ?? null, reason: arv.reason }),
+        id: msgId(nick, ++msgSeq, BOOT),
+        ts: Date.now(),
+      });
+    }
     const pctDue = freshSessionDue(s, CTX_WARN, lastCtxWarn);
     const absDue = absoluteSessionDue(s, CTX_TOKENS, lastCtxWarnTokens, CTX_WARN);
     if (!pctDue && !absDue) return;
