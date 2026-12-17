@@ -129,6 +129,11 @@ build_clone() { # $1 = path; $2 = extra += registration text, if any; $3 = file 
     [ -n "$ln" ] || { printf 'FAIL  no SHGATES+= registration line to plant after\n' >&2; return 1; }
     { head -n "$ln" "$dest/$DEP_REL"; printf '  SHGATES+=(%s)\n' "$reg"; tail -n "+$((ln + 1))" "$dest/$DEP_REL"; } \
       > "$dest/$DEP_REL.tmp" && mv "$dest/$DEP_REL.tmp" "$dest/$DEP_REL"
+    # RECORD WHAT THIS CLONE PLANTED, beside the clone so a rebuild forgets it with the old tree. The
+    # narrower face has to register these exact names, and it cannot learn them from the filesystem:
+    # gate_missing.sh is a name WITH NO FILE on purpose, so a directory scan would drop precisely the case
+    # that measures an absent check.
+    printf '%s\n' "$reg" > "$dest/.gw-plants"
   fi
   for f in "$@"; do
     case "$f" in
@@ -262,8 +267,52 @@ new = ('  SHGATES=(test_mint_pki.sh check_release_record.sh)   # trimmed by test
 open(p, 'w').write(s[:i] + new + s[j:])
 PY
 }
+# ---------------------------------------------------------------- the CASE 1..6 fixture face
+# WHY THIS EXISTS, measured rather than assumed. Every case from CASE 1 through CASE 6 fires the deploy in
+# $SCR/clone with the roster AS SHIPPED, so each of those nine faces inherited every registered gate's own
+# host requirements. That is why one member could redden a whole trunk: `check_extension_load.sh` (refs #12)
+# resolves node_modules from ${HOME}/.pi/agent/extensions/tabichat/node_modules and DIES naming REFUSED when
+# no candidate resolves — proved on a borrowed HOME at rc 2 — so on a box that account path does not exist,
+# CASE 1 exits 1 saying REFUSED, never prints `deployed set complete`, and none of the planted word lines it
+# exists to read ever appear. The host was deciding a cell about wording.
+#
+# WHAT IS PRESERVED. Each of these cases measures what the loop SAYS about the gates IT registered — the
+# completion record, the three word classes, which refusal stops the stage. None of them measures whether the
+# other fifty-odd shipped gates pass on this particular box; that question belongs to the suite each gate
+# already is, run by its own registration. So the roster narrows to THE PLANTS PLUS ONE ORDINARY SHIPPED
+# SHELL GATE, and the emptiness guard at deploy-tabichat.sh still sees a non-empty stage.
+#
+# HOW THE PLANTS ARE FOUND. Not by a list kept here and not by scanning the tree: build_clone records the
+# names it registered in `.gw-plants` inside the clone. A scan cannot work, because gate_missing.sh is a name
+# with NO FILE by design and a directory walk would drop exactly the case that measures an absent check; and a
+# hand-written list here would rot the same way a registration list rots. The record travels with the clone,
+# so a rebuilt clone carries neither the old record nor the old narrowing.
+trim_fixture_face() { # $1 = a clone dir
+  local clone="$1" dep="$1/$DEP_REL" regs="" stamp="$1/.gw-fixture-trimmed"
+  [ -f "$dep" ] || return 1
+  [ -e "$stamp" ] && return 0                      # idempotent: build_clone rm -rf's the clone, so a rebuilt
+                                                   # clone carries no stamp and gets trimmed again
+  [ -f "$clone/.gw-plants" ] && regs=$(tr ' \t' '\n' < "$clone/.gw-plants" | grep -v '^$' | tr '\n' ' ')
+  python3 - "$dep" "$regs" <<'PY' || return 1
+import sys
+p, regs = sys.argv[1], sys.argv[2].split()
+s = open(p).read()
+for arr in ("GATES", "PYGATES", "PHYSICAL"):
+    a = '  for t in "${%s[@]}"; do' % arr
+    if a in s:
+        s = s.replace(a, '  %s=()   # narrowed to the fixture face by test_gate_words.sh\n%s' % (arr, a), 1)
+i = s.index('  SHGATES=(check_guard_armed.sh)')
+j = s.index('  [ "${#SHGATES[@]}" -gt 0 ]')
+keep = ''.join('  SHGATES+=(%s)\n' % r for r in regs)
+new = ('  SHGATES=()   # narrowed to the fixture face by test_gate_words.sh\n' + keep +
+       '  SHGATES+=(check_release_record.sh)\n')
+open(p, 'w').write(s[:i] + new + s[j:])
+PY
+  touch "$stamp"
+}
 OUT=""; RC=0
-fire() { RC=$(run_deploy); OUT=$(cat "$SCR/out.txt"); }
+fire() { trim_fixture_face "$SCR/clone" || printf 'FAIL  could not narrow the fixture face\n' >&2;
+        RC=$(run_deploy); OUT=$(cat "$SCR/out.txt"); }
 
 say "THE CLONE IS A REAL ONE — the three shipped shell gates pass in it BEFORE any plant is registered"
 build_clone "$SCR/clone" "" || { printf 'FAIL  could not build the scratch clone\n' >&2; exit 1; }
