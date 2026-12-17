@@ -42,7 +42,7 @@
  * and that this file is actually registered in the deploy gate list. They keep the shape. They are not
  * the proof — the physical "a line reached a lane and its ack says so" check is a later leg.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ackTopic, nickFromAckTopic, topicLeaf } from "../extensions/tabichat/roommsg.ts";
@@ -738,6 +738,105 @@ check("#54 POSITIVE CONTROL that the arm-order grep reads a real file: the publi
 check("#54 NEGATIVE control: the ack arm's non-journalled paths cannot settle the wait — the settle sits after the sender checks",
   [tool.indexOf('wait("ack")') > tool.indexOf("const sender = nickFromAckTopic"),
    tool.indexOf('wait("ack")') > tool.indexOf("topicLeaf(o.by) !== sender")], [true, true]);
+
+// ─── tabichat#55 — slot dedup across tickers: the lock serialises, the shared history remembers ─────
+// The measured defect: two processes shared one schedule, one ledger and one lock; at the boundary
+// both owed the same slot, each fired it once through the freed lock, and both fired rows reached the
+// journal. The lock was never wrong about concurrency — it simply cannot remember ownership, and the
+// verdict took no history-derived input. These cells pin the repaired contract in every direction.
+{
+  const j55 = entryOf(MORNING);
+  const t55 = Date.parse("2026-12-17T02:00:00.000Z");
+  const row55 = (outcome: string, slotIso: string, job = j55.id) =>
+    S.ledgerLine({ utc: slotIso, job, slot: slotIso, outcome, reason: "", msgId: `dispatch-1-aabb${outcome.length}cd`, to: j55.to, present: "yes" });
+  const hist55 = [
+    row55("fired", "2026-12-17T01:00:00.000Z"),
+    row55("held", "2026-12-17T02:00:00.000Z"),
+    row55("fired", "2026-12-17T02:00:00.000Z"),
+    row55("sent", "2026-12-17T02:00:00.000Z"),
+    row55("skipped", "2026-12-17T03:00:00.000Z"),
+  ].join("\n") + "\n";
+  check("#55 slotFiredMs reads ONLY fire-attempt rows — a held/skipped/delivery row does not consume a slot",
+    S.slotFiredMs(hist55, j55.id), t55);
+  check("#55 and a history holding only non-fire rows answers null — the first ticker is never refused",
+    [S.slotFiredMs(row55("held", "2026-12-17T02:00:00.000Z") + "\n", j55.id),
+     S.slotFiredMs(row55("skipped", "2026-12-17T02:00:00.000Z") + "\n", j55.id),
+     S.slotFiredMs("", j55.id)],
+    [null, null, null]);
+  check("#55 a naive stamp is skipped, never read against this box's clock (root §13)",
+    S.slotFiredMs(S.ledgerLine({ utc: "2026-12-17 02:00:00", job: j55.id, slot: "2026-12-17 02:00:00", outcome: "fired", reason: "", msgId: "x", to: j55.to, present: "yes" }) + "\n", j55.id),
+    null);
+  check("#55 torn lines skip and another job's rows are invisible to this job's history",
+    [S.slotFiredMs(`not json\n${row55("fired", "2026-12-17T01:30:00.000Z")}\n`, j55.id),
+     S.slotFiredMs(row55("fired", "2026-12-17T01:30:00.000Z", "other-job") + "\n", j55.id)],
+    [Date.parse("2026-12-17T01:30:00.000Z"), null]);
+
+  // The verdict face, one acquired lock reused as a pure argument.
+  const ldir55 = join(dir, "locks-55");
+  mkdirSync(ldir55, { recursive: true });
+  const acq55 = S.acquireLock(ldir55, j55, holderA, t55, t55, alive);
+  const base55 = { entry: j55, nowMs: t55, dueMs: t55, acquired: acq55, targetPresent: true };
+  const dup55 = S.dispatchVerdict({ ...base55, consumedMs: t55 });
+  check("#55 a slot EQUAL to the newest fired slot is refused as a duplicate — the trial's own shape",
+    [dup55.fire, dup55.hold, dup55.drop, dup55.event],
+    [false, false, true, S.DISPATCH_EVENT.duplicate]);
+  check("#55 and the refusal NAMES both slots — the row a reader gets says what was answered and by when",
+    [dup55.slot, dup55.reason.includes(new Date(t55).toISOString()), dup55.reason.includes("refused duplicate")],
+    [new Date(t55).toISOString(), true, true]);
+  check("#55 an OLDER due slot than the history is refused too — the boundary does not move backwards",
+    S.dispatchVerdict({ ...base55, dueMs: t55 - 3_600_000, consumedMs: t55 }).event,
+    S.DISPATCH_EVENT.duplicate);
+  check("#55 POSITIVE CONTROL that the check is the history and not the predicate: a newer due slot fires unchanged",
+    [S.dispatchVerdict({ ...base55, nowMs: t55 + 3_600_000, dueMs: t55 + 3_600_000, consumedMs: t55 }).fire,
+     S.dispatchVerdict({ ...base55, nowMs: t55 + 3_600_000, dueMs: t55 + 3_600_000, consumedMs: t55 }).event],
+    [true, S.DISPATCH_EVENT.fired]);
+  check("#55 UNKNOWN history falls through to the shipped behaviour — omitted field and explicit null agree",
+    [S.dispatchVerdict(base55).fire, S.dispatchVerdict({ ...base55, consumedMs: null }).fire,
+     S.dispatchVerdict(base55).event],
+    [true, true, S.DISPATCH_EVENT.fired]);
+  check("#55 the duplicate row is journalled as its own outcome — the refusal is visible, never silence",
+    S.ledgerRow(j55, dup55, { nowMs: t55 + 1 }).outcome, "duplicate");
+  check("#55 the refused slot is GIVEN UP, so the clock moves on and cannot spin on an answered boundary",
+    S.slotIsGivenUp(dup55), true);
+
+  // The trial shape end-to-end on real files: A fires and journals under the lock; B acquires the
+  // FREED lock, consults the shared history exactly as the runner wiring does, and is refused.
+  const dirB = mkdtempSync(join(tmpdir(), "tabichat-dispatch-55b-"));
+  const locksB = join(dirB, "locks");
+  mkdirSync(locksB, { recursive: true });
+  const ledgerB = join(dirB, "ledger.jsonl");
+  writeFileSync(ledgerB, "");
+  const nowB = Date.UTC(2026, 11, 17, 2, 0, 0);
+  const selfB55 = { boot: "cccc33", pid: 4203 };
+  const aliveB = { boot: "cccc33", pidAlive: () => true };
+  // ticker A: owns the lock, fires, journals write-first, releases.
+  const acqA = S.acquireLock(locksB, j55, holderA, nowB, nowB, alive);
+  const vA = S.dispatchVerdict({ entry: j55, nowMs: nowB, dueMs: nowB, acquired: acqA, targetPresent: true });
+  writeFileSync(ledgerB, S.ledgerLine(S.ledgerRow(j55, vA, { nowMs: nowB + 290, msgId: "dispatch-1-00af0d", present: true })) + "\n");
+  S.releaseLock(locksB, j55.id, holderA);
+  // ticker B: the freed lock hands it a green acquire with the SAME in-memory inputs it had at boot…
+  const acqB = S.acquireLock(locksB, j55, selfB55, nowB + 70, nowB, aliveB);
+  check("#55 B really did acquire the freed lock — the exclusion handed it a green door, as in the trial",
+    acqB.kind, "acquired");
+  // …but the wiring consults the shared history before the verdict, and the history answers.
+  const consumedB = S.slotFiredMs(readFileSync(ledgerB, "utf8"), j55.id);
+  const vB = S.dispatchVerdict({ entry: j55, nowMs: nowB + 70, dueMs: nowB, acquired: acqB, targetPresent: true, consumedMs: consumedB });
+  writeFileSync(ledgerB, readFileSync(ledgerB, "utf8") + S.ledgerLine(S.ledgerRow(j55, vB, { nowMs: nowB + 360, present: true })) + "\n");
+  S.releaseLock(locksB, j55.id, selfB55);
+  const rowsB = readFileSync(ledgerB, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  check("#55 TWO TICKERS ON ONE SLOT produce exactly ONE fired row AND one visible duplicate row — not two fires, not silence",
+    [rowsB.filter((r) => r.outcome === "fired" || r.outcome === "late").length,
+     rowsB.filter((r) => r.outcome === "duplicate").length],
+    [1, 1]);
+  // No starvation: A's next boundary is newer than the consumed slot and still fires.
+  const nextSlot = S.nextFireUtc(j55, nowB);
+  const vNext = S.dispatchVerdict({ entry: j55, nowMs: nextSlot as number, dueMs: nextSlot, acquired: acqA, targetPresent: true, consumedMs: consumedB });
+  check("#55 NO STARVATION introduced: the very next boundary after a consumed slot fires normally",
+    [vNext.fire, vNext.event], [true, S.DISPATCH_EVENT.fired]);
+  rmSync(dirB, { recursive: true, force: true });
+  rmSync(ldir55, { recursive: true, force: true });
+  S.releaseLock(dir, j55.id, holderA);
+}
 
 console.log();
 if (failed) {

@@ -75,6 +75,8 @@ export const DISPATCH_EVENT = {
   offline: "DISPATCH_OFFLINE",
   refused: "DISPATCH_REFUSED",
   watcher: "DISPATCH_WATCHER_ABSENT",
+  /** #55: the slot is already answered in the shared fire history — refused visibly, never silent */
+  duplicate: "DISPATCH_DUPLICATE_SLOT",
 };
 
 /** The fire-history table's columns, in order. One JSON object per line carries exactly these keys. */
@@ -570,6 +572,10 @@ export const dispatchVerdict = (o: {
   acquired: Acquire;
   targetPresent: boolean;
   graceMs?: number;
+  /** #55: the newest slot this job FIRED in the shared history, read by the caller under lock ownership.
+   * Omitted or null means unknown, and unknown falls through to the shipped behaviour — the refusal
+   * belongs to a proven consumed slot, never to a read the tick could not make. */
+  consumedMs?: number | null;
 }): Verdict => {
   const e = o.entry;
   const grace = o.graceMs ?? DUE_GRACE_MS_DEFAULT;
@@ -608,6 +614,24 @@ export const dispatchVerdict = (o: {
     };
   if (o.dueMs === null) return { fire: false, hold: false, event: "", reason: "nothing scheduled" };
   if (o.nowMs < o.dueMs) return { fire: false, hold: false, event: "", reason: "not due yet" };
+  // tabichat#55: SLOT OWNERSHIP IS SHARED STATE THE LOCK CANNOT CARRY. The lock serialises concurrent
+  // fires and is released per fire, so without this check any ticker whose clock still owes an answered
+  // slot fires it again the moment the lock goes free — mutual exclusion mistaken for slot dedup. Equal
+  // OR older than the newest fired slot means another writer already owns this boundary: refused as its
+  // own visible row and given up, so the clock moves on and a genuinely different slot is never blocked.
+  const consumed = o.consumedMs ?? null;
+  if (consumed !== null && o.dueMs <= consumed)
+    return {
+      fire: false,
+      hold: false,
+      drop: true,
+      event: DISPATCH_EVENT.duplicate,
+      slot: iso(o.dueMs),
+      tookOver,
+      reason:
+        `the shared fire history already answers slot ${iso(o.dueMs)} (last fired slot ${iso(consumed)}) — ` +
+        `another writer owns this boundary; recorded as a refused duplicate, not fired twice`,
+    };
   const lateMs = o.nowMs - o.dueMs;
   if (lateMs > grace) {
     if (e.missed === "skip")
@@ -821,6 +845,7 @@ export const ledgerRow = (
   outcome:
     v.fire ? (v.lateMs ? "late" : "fired")
       : v.hold ? (v.drop ? "dropped" : "held")
+      : v.event === DISPATCH_EVENT.duplicate ? "duplicate"
       : v.event === DISPATCH_EVENT.skipped ? "skipped" : "none",
   reason: v.reason,
   msgId: o.msgId ?? "",
@@ -844,6 +869,40 @@ export const lastSlotMs = (text: string, id: string): number | null => {
     if (r.job !== id) continue;
     // An offset is REQUIRED (root §13): a stamp with none would be read against this box's clock, which
     // is the two-different-Fridays bug, arriving through a history file. So a naive value is skipped.
+    const at = (v: string | undefined): number =>
+      v && /Z$|[+-][0-9]{2}:[0-9]{2}$/.test(v) ? Date.parse(v) : NaN;
+    const slot = at(r.slot);
+    const utc = at(r.utc);
+    const use = Number.isFinite(slot) ? slot : utc;
+    if (Number.isFinite(use) && (best === null || use > best)) best = use;
+  }
+  return best;
+};
+
+/** Outcomes that mean the slot was ANSWERED by a fire attempt. Write-first law is what makes this set
+ * sufficient: the attempt row is down before the publish, so any process that fired has journalled it
+ * before it could release the lock for anyone else to see. */
+const FIRED_OUTCOMES = ["fired", "late"];
+
+/**
+ * The newest slot this job FIRED in the ledger's history (#55) — the cross-process memory the lock
+ * itself cannot be. Unlike `lastSlotMs` it reads ONLY fire-attempt outcomes: a held/skipped/none row
+ * did not consume the slot, and counting one would refuse a first fire forever. Same offset-required
+ * rule (root §13): a stamp with no offset is skipped, never read against this box's clock. Torn lines
+ * skip, not fatal.
+ */
+export const slotFiredMs = (text: string, id: string): number | null => {
+  let best: number | null = null;
+  for (const raw of text.split("\n")) {
+    if (raw.trim() === "") continue;
+    let r: Partial<LedgerRow>;
+    try {
+      r = JSON.parse(raw) as Partial<LedgerRow>;
+    } catch {
+      continue;
+    }
+    if (r.job !== id) continue;
+    if (!FIRED_OUTCOMES.includes(r.outcome ?? "")) continue;
     const at = (v: string | undefined): number =>
       v && /Z$|[+-][0-9]{2}:[0-9]{2}$/.test(v) ? Date.parse(v) : NaN;
     const slot = at(r.slot);

@@ -257,6 +257,18 @@ const runTick = async () => {
     const e = job.entry;
     if (job.dueMs === null || now < job.dueMs) continue;
     const acquired = S.acquireLock(lockDir, e, self, now, job.dueMs, selfFor);
+    // tabichat#55: THE LOCK SERIALIZES, IT DOES NOT REMEMBER. Slot ownership lives in the shared fire
+    // history, and this is where a process consults it — read after the lock answer and before the
+    // verdict, so a slot another writer already fired is refused as its own visible row instead of
+    // firing a second time through the freed lock. An unreadable history is judged unknown (null) and
+    // falls through to the shipped behaviour: the refusal belongs to a proven consumed slot, never to
+    // a read this tick cannot make.
+    let consumedMs = null;
+    try {
+      consumedMs = S.slotFiredMs(readFileSync(ledgerFile, "utf8"), e.id);
+    } catch {
+      /* no readable history yet — treated as unknown, exactly as at boot */
+    }
     const v = S.dispatchVerdict({
       entry: e,
       nowMs: now,
@@ -264,6 +276,7 @@ const runTick = async () => {
       acquired,
       targetPresent: present(e.to),
       graceMs: S.DUE_GRACE_MS_DEFAULT,
+      consumedMs,
     });
     const silent = v.event === "" && !v.fire;
     if (silent) continue;
