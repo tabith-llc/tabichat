@@ -74,6 +74,8 @@ import {
   autoRenewHeldRoomLine,
   renewInFlightRefusal,
   RENEW_INFLIGHT_MAX_MS,
+  // iid 49 — the second half of `ARMED`: the line an armed seat publishes when it did NOT rotate
+  renewArmedStalled,
   renewSettledRefusal,
   RENEW_SETTLE_MS,
   wakeRenewedSeat,
@@ -2543,6 +2545,46 @@ console.log("\n== iid 17: the age rule, its one support, and the plant that prov
     [arvAuditRe.test(arvAudit[0].replace("dirs: opts.dirs", "dirs: opts.dirs, startedAtMs: BOOT")), /startedAtMs/.test(arvAudit[0].replace("dirs: opts.dirs", "dirs: opts.dirs, startedAtMs: BOOT"))],
     [true, true]);
   rmSync(AGE, { recursive: true, force: true });
+}
+
+// ─── SECTION: iid 49 — the ARMED answer owes its asker an outcome ──────────────────────────────
+// The defect this closes is silence, not a wrong word: `ARMED` was the last thing a remote requester
+// ever heard about a mid-turn request, whether the seat rotated or refused three doors on the way.
+// Two halves are proven here — the WORD (executed, below) and the WIRING (a labelled grep, with the
+// same honest limit as every other source-shape cell in this file: it proves the call is written).
+check("the stalled line says the seat did NOT rotate", renewArmedStalled("a renew is already in flight").includes("did NOT rotate"), true);
+check("and it keeps the door's own cause verbatim rather than replacing it",
+  renewArmedStalled("a renew is already in flight").endsWith("a renew is already in flight"), true);
+check("NEGATIVE: it is not the bare cause — the two facts are distinguishable from the cause alone",
+  renewArmedStalled("x") === "x", false);
+check("NEGATIVE: an empty cause still reads as a stall, so no caller can publish a blank promise",
+  renewArmedStalled("").includes("STALLED"), true);
+{
+  const drain = indexCode.slice(indexCode.indexOf('pi.on("agent_end"'), indexCode.indexOf('pi.registerCommand("mqtt-status"'));
+  check("49 WIRING (a grep): the idle boundary hands runAdmin an answer callback — the drain stopped swallowing refusals",
+    /await runAdmin\(action, by, ctx,/.test(drain) && !/await runAdmin\(action, by, ctx\);/.test(drain), true);
+  check("49 WIRING: that callback closes the arm through the once-guard, not by publishing raw",
+    drain.includes("closeArm(") && !/owed\(outcome/.test(drain), true);
+  check("49 WIRING: the arm stores the requester-correlation answer beside the action it belongs to",
+    indexCode.includes("pendingAnswer = answerAdmin;") && indexCode.includes("armedClosed = false;"), true);
+  // The doors named individually, not counted: a count is a number a future refactor can satisfy
+  // while dropping the door that matters. Each of these is a state in which an ARMED seat rotated
+  // NOTHING, so each owes the asker the line. (The renew HANDLER's own duplicate refusals are not
+  // listed: by the time it runs, the drain has already closed this arm once, and two stories about
+  // one request id is the thing this row removes.)
+  check("49 WIRING: a cancelled replacement closes the arm — nothing rotated",
+    index.includes('closeArm("cancelled — the session change did not happen")'), true);
+  check("49 WIRING: a renew command that threw closes the arm",
+    index.includes("closeArm(`the renew command threw"), true);
+  check("49 WIRING: the closer publishes through the stored answer and prefixes the stall wording",
+    /const closeArm = [\s\S]{0,300}owed\("refused", renewArmedStalled\(cause\)\)/.test(indexCode), true);
+  // Planted negatives, in memory only — the shipped bytes are never touched. Each proves the cell
+  // above it can fail, which is the difference between a check and a description.
+  check("49 NEGATIVE CONTROL: drop the cancelled door's closer and its cell above reddens",
+    !index.replace('closeArm("cancelled — the session change did not happen")', "").includes(
+      'closeArm("cancelled — the session change did not happen")'), true);
+  check("49 NEGATIVE CONTROL: restore the drain to its shipped shape (no callback) and the wiring cell reddens",
+    /await runAdmin\(action, by, ctx\);/.test(drain.replace(/await runAdmin\(action, by, ctx,[^)]*\)/, "await runAdmin(action, by, ctx);")), true);
 }
 
 // ─── THE VERDICT, AT THE END ────────────────────────────────────────────────────────────────────

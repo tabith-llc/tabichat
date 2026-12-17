@@ -104,6 +104,7 @@ import {
   isLaneAdmin,
   pendingNotice,
   renewDispatchFailed,
+  renewArmedStalled,
   errOneLine,
   shouldHoldBeforeRenew,
   wakePathFor,
@@ -866,6 +867,20 @@ export default function (pi: ExtensionAPI) {
     return s.ok || s.picked === null ? null : { name: s.picked, reason: s.reason };
   };
 
+  // tabichat#49 — the ARMED promise owes its asker a second line. `pendingAnswer` is the
+  // requester-correlation publish kept beside the action it belongs to, so the idle boundary that
+  // finally runs the arm can say what came of it; without it `ARMED` was the last word a remote seat
+  // ever heard about a request that then stalled. ONE closing line per arm: the request id has a
+  // single answer topic, and two publishers writing to it would be two stories about one request.
+  let pendingAnswer: ((outcome: AdminOutcome, reason: string) => void) | null = null;
+  let armedClosed = true;
+  const closeArm = (cause: string): void => {
+    if (armedClosed) return;
+    armedClosed = true;
+    const owed = pendingAnswer;
+    if (owed) owed("refused", renewArmedStalled(cause));
+  };
+
   /** The slice of the pi context the admin routes touch. */
   type AdminCtx = {
     isIdle: () => boolean;
@@ -937,6 +952,9 @@ export default function (pi: ExtensionAPI) {
       const why = renewDispatchFailed(String(e));
       ctx.ui.notify(`[tabichat][laneadmin] ${why}`, "warning");
       logRenew("renew", "refused", who, why);
+      // tabichat#49 — and the asker hears it too: a dispatch that threw rotated nothing, which is
+      // precisely the state `ARMED` alone cannot be read as.
+      answer?.("refused", why);
     }
   };
 
@@ -1014,6 +1032,8 @@ export default function (pi: ExtensionAPI) {
     if (v.arm) {
       pendingAdmin = v.action;
       pendingBy = v.by;
+      pendingAnswer = answerAdmin;
+      armedClosed = false;
       ctx.ui.notify(`[tabichat][laneadmin] ${pendingNotice(v.action, v.by)}`, "warning");
       answerAdmin("armed", "mid-turn — will run at the next idle boundary");
       return;
@@ -3324,8 +3344,10 @@ export default function (pi: ExtensionAPI) {
         // re-thrown UNCHANGED — pi sees exactly what it saw before, and the record adds the cause.
         // When `withSession` had already re-armed, a replacement DID happen, so the exit line of the
         // session that ended still needs its asker and the stamp is left where it is.
-        if (!rearmed)
+        if (!rearmed) {
           logRenew("renew", "refused", who, `the renew command threw — ${errOneLine(e)}`);
+          closeArm(`the renew command threw — ${errOneLine(e)}`); // iid 49
+        }
         throw e;
       });
       // `cancelled` means no replacement happened, so this ctx is still the live one and safe to use.
@@ -3335,6 +3357,7 @@ export default function (pi: ExtensionAPI) {
         // No transition happened, so the attempt ends here and takes its stamp with it - otherwise
         // the next plain quit of this seat would be filed under `typed`.
         logRenew("renew", "refused", who, "cancelled — the session change did not happen");
+        closeArm("cancelled — the session change did not happen"); // iid 49
       } else if (!rearmed) {
         // The session WAS replaced and withSession never ran: the handle is stale and the next
         // inbound line would have killed the seat. There is NO usable UI here — a dead ctx cannot
@@ -3362,7 +3385,18 @@ export default function (pi: ExtensionAPI) {
     const by = pendingBy;
     pendingAdmin = null;
     pendingBy = "";
-    await runAdmin(action, by, ctx);
+    // tabichat#49 — this boundary now ANSWERS the arm it is draining. Every door inside runAdmin
+    // already produces a named refusal; without a callback those words stopped at this seat's own
+    // terminal, so an arm that stalled was indistinguishable from one that rotated. The prefix says
+    // whose promise the line closes, and the cause behind it stays the door's own wording. The slot
+    // itself is NOT cleared here: the renew HANDLER below owns the rest of this arm's doors and the
+    // once-guard above is what stops a second line.
+    await runAdmin(action, by, ctx, (_outcome, reason) => closeArm(reason));
+    // An arm is spent once its boundary has run it. Clearing here is what stops a LATER, unrelated
+    // renewal from publishing this request's id: the stored answer belongs to one request, and a
+    // stale closure answering somebody else's cancel is a second story about the first request.
+    armedClosed = true;
+    pendingAnswer = null;
   });
 
   pi.registerCommand("mqtt-status", {
