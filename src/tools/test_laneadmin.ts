@@ -16,7 +16,7 @@
  */
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   ADMIN_FLAGS,
@@ -2239,6 +2239,14 @@ check("...and with nothing declared it names the scratch fallback ONCE, never tw
   // that exists in the searched dir and FAILS — a sub-floor stub in the scratch fallback itself.
   const STUB32 = join("/tmp/tabichat", "RESUME-lane32door-032stub.md");
   const STUB32_A9 = join(A9, "RESUME-lane32door-032stub.md");
+  // Hermeticity: STUB32's target is the repo's OWN default scratch path (the resolver's unconfigured
+  // fallback), and on a box that has never run a seat its parent does NOT exist — writeFileSync into
+  // an absent parent throws ENOENT and the suite dies mid-cell, so it passed only after some seat had
+  // already created the directory. The test ensures its own parents first, the way every sibling
+  // directory in this file already does (A9, R32, d32, f2dir …). Kept at the literal fallback path
+  // rather than a private temp dir because the cell MEASURES the fallback behaviour: a redirected
+  // dir would make the resolver run clean and delete the refusal clause under test.
+  mkdirSync(dirname(STUB32), { recursive: true });
   writeFileSync(STUB32, "stub — under the bar on purpose\n");
   writeFileSync(STUB32_A9, "stub — under the bar on purpose\n");
   try {
