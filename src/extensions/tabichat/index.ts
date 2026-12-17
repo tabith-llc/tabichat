@@ -450,7 +450,56 @@ export const makeLossTeller = (budget: number, redact: (s: string) => string): L
   };
 };
 
+/** Why the extension's own version could not be read. Each cause renders its own words (§2:
+ * a failure that cannot say why is a finding, and a placeholder shaped like a version is worse). */
+export const EXT_VERSION_CAUSES = {
+  "no-package-file": "no package.json beside the extension",
+  "unreadable-package-file": "the package.json beside the extension could not be read",
+  "malformed-json": "the package.json beside the extension is not valid JSON",
+  "missing-version-field": "the package.json beside the extension carries no version field",
+} as const;
+export type ExtVersionCause = keyof typeof EXT_VERSION_CAUSES;
+/**
+ * FLAT BY DESIGN. Every failure carries its own words in `cause`; `version` is "" whenever the
+ * read did not succeed, so no call site ever narrows a union. That is deliberate: `bun --check`
+ * at this repo's strict:false does not narrow `{ ok: true } | { ok: false }` discriminants — the
+ * 20-odd approved TS2339 entries in tools/typecheck_ext.ts are exactly that house debt — and a
+ * new read should stay off the debt list, not join it.
+ */
+export type ExtVersionRead = { ok: boolean; version: string; cause: string };
+
+/**
+ * Reads the extension's own version out of the package.json beside this module. The source is
+ * injected so `tools/test_ext_version.ts` can EXECUTE every shape — good, absent, unreadable,
+ * malformed, field-less, empty — against the shipped expression itself, with no disk and no
+ * broker (§2 wants both halves, and a scanner that always answers "clean" proves nothing).
+ */
+export function readExtVersion(readSource: () => string): ExtVersionRead {
+  const fail = (cause: ExtVersionCause): ExtVersionRead => ({ ok: false, version: "", cause: EXT_VERSION_CAUSES[cause] });
+  let text: string;
+  try {
+    text = readSource();
+  } catch (err) {
+    // Absence and refusal-to-read are different facts; a permission denial must not
+    // be told as a missing file.
+    return fail((err as { code?: unknown }).code === "ENOENT" ? "no-package-file" : "unreadable-package-file");
+  }
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(text);
+  } catch {
+    return fail("malformed-json");
+  }
+  const version = typeof pkg === "object" && pkg !== null ? (pkg as Record<string, unknown>).version : undefined;
+  if (typeof version !== "string" || version.trim() === "") return fail("missing-version-field");
+  return { ok: true, version: version.trim(), cause: "" };
+}
+
 export default function (pi: ExtensionAPI) {
+  // Version read once at load; used by the startup toast and /tabichat-version. Every failure
+  // names its own cause, and nothing below ever renders a placeholder as if it were a number.
+  const extVersion = readExtVersion(() => readFileSync(new URL("./package.json", import.meta.url), "utf-8"));
+
   // declared first: the tool descriptions below are built at setup time
   const BUFFER_MAX = 50;
   const nick = process.env.MQTT_NICK ?? "bot";
@@ -512,6 +561,9 @@ export default function (pi: ExtensionAPI) {
       notifySafely(null, `[tabichat][diag] diagnostics are being DROPPED, not printed: ${DIAG.reason}`, "warning");
     }
   };
+  // The version read ran above, before this sink existed; its cause is said once here, in the
+  // durable file, so a banner that cannot name a version still names WHY.
+  if (!extVersion.ok) diag("WARN", `[tabichat] startup version banner: ${extVersion.cause}`);
 
   // --- ROOM JOURNAL -------------------------------------------------------------------------------
   // The journal's destination is resolved at session_start, once the ROOM is known (the default
@@ -2093,6 +2145,12 @@ export default function (pi: ExtensionAPI) {
     // lane's own room nick in the footer (key sorts between "fs-gate" and "upstream"), set
     // before the client guard so a session restart inside the same process re-labels it.
     ctx.ui.setStatus("nick", `@${nick}`);
+    ctx.ui.notify(
+      extVersion.ok
+        ? `[tabichat] v${extVersion.version} loaded — /tabichat-version to check anytime`
+        : `[tabichat] version unavailable — ${extVersion.cause} — /tabichat-version repeats the cause`,
+      "info",
+    );
     // Auto-renew policy, resolved per session (see the layer comment at setup for why it is here and
     // not at the factory). Stated once, with the layer that answered, because a seat that renews
     // itself must be explainable: "who turned this on" is the first question a surprised owner asks.
@@ -3659,6 +3717,18 @@ export default function (pi: ExtensionAPI) {
         `[tabichat] flag=${pi.getFlag("tabichat") === true} nick=${nick} room=${room} url=${redactUrl(brokerUrl) || "<unset>"} ` +
           `source=${broker.ok ? broker.source : "NONE"} transport=${TRANSPORT.mode}${TRANSPORT.mode === "refuse" ? ` (${TRANSPORT.reasons[0] ?? brokerRefusal ?? ""})` : ""} senderTopic=${SENDER_TOPIC ? "per-nick" : "flat"} connected=${client?.connected ?? false}` +
           (brokerRefusal !== "" ? ` — REFUSING: ${brokerRefusal}` : ""),
+        "info",
+      );
+    },
+  });
+
+  pi.registerCommand("tabichat-version", {
+    description: "show this seat's tabichat extension version",
+    handler: async (_args, ctx) => {
+      ctx.ui.notify(
+        extVersion.ok
+          ? `[tabichat] v${extVersion.version}`
+          : `[tabichat] version unavailable — ${extVersion.cause}`,
         "info",
       );
     },

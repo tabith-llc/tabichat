@@ -477,7 +477,7 @@ booted with, so a nick change takes effect at that seat's NEXT launch, not mid-s
 
 ### What a seat can call
 
-Three tools and six commands — that's the whole agent surface:
+Three tools and seven commands — that's the whole agent surface:
 
 | kind | name | what it is for |
 |---|---|---|
@@ -490,6 +490,7 @@ Three tools and six commands — that's the whole agent surface:
 | command | `/ctx` | this session's context usage and advisory state |
 | command | `/renew` | replace this session with a fresh one; see **Renewing a seat** |
 | command | `/mqtt-status` | `flag= nick= room= url= connected=` — the connection debug line |
+| command | `/tabichat-version` | this seat's extension version; if it could not be read at load, the same words say which cause (no file, unreadable file, bad JSON, no version field) |
 
 Pi flags: `--tabichat` (load the extension), `--room <name>`, and
 `--auto-renew` / `--no-auto-renew`.

@@ -514,8 +514,12 @@ const indexSrc = read("index.ts");
   // 44 -> 48 at tabichat#40: the /state override door prints four times — not-in-room, refused shape,
   // unusable topic leaf, and the published confirmation — warning/info level throughout; the error-level
   // pin below stays at zero, so the census moved WITH the sanctioned sites, not around them.
+  // 48 -> 50 at tabichat#37 (the version-banner leg): the startup toast inside session_start and the
+  // /tabichat-version command handler each print once — info level throughout, and the refusal shapes
+  // name their cause instead of rendering a placeholder; the error-level pin below stays at zero, so
+  // the census moved WITH the sanctioned sites, not around them. A third unsanctioned site still reddens.
   const ui = (indexSrc.match(/\.ui\.notify\(/g) ?? []).length;
-  check(`no new ui.notify site: the shipped file still holds ${ui} of them`, ui, 48);
+  check(`no new ui.notify site: the shipped file still holds ${ui} of them`, ui, 50);
   const errUi = (indexSrc.match(/\.ui\.notify\([^)\n]*"error"/g) ?? []).length;
   check(`...and none of them is an error-level print outside the entry (derived: ${errUi})`, errUi, 0);
 }

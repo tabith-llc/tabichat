@@ -77,7 +77,14 @@ case "$EXT" in
     # both available to one file, and the release asked for the first. Nothing imports it, so the closure
     # check that walks `from "./x.ts"` edges from index.ts is untouched by its presence; it is a sibling
     # that reads the gate, not a node the extension loads.
-    FILES=(mention.ts ctxwarn.ts errnote.ts exitlog.ts roommsg.ts mentionq.ts laneadmin.ts broker.ts tlsopts.ts diaglog.ts roomlog.ts ackauth.ts steer.ts preflight_renew.ts index.ts)
+    #
+    # package.json joins the set by the lead's decision at the banner-fix leg: the startup version read
+    # consumes it, and a file the deployer never moves leaves an installed box showing either nothing or
+    # the operator's oldest hand-copy — a confident wrong string being worse than unknown. It is data,
+    # not a module: no import edge names it, so the closure walk is untouched, and it sits before
+    # index.ts because that entry stays last. The refusal path in the reader stays: a box where the file
+    # is genuinely absent still says why, in words, instead of guessing.
+    FILES=(mention.ts ctxwarn.ts errnote.ts exitlog.ts roommsg.ts mentionq.ts laneadmin.ts broker.ts tlsopts.ts diaglog.ts roomlog.ts ackauth.ts steer.ts preflight_renew.ts package.json index.ts)
     # diaglog.ts joins FILES for the reason recorded above: index.ts IMPORTS it, and a file
     # not listed here never moves — so the deploy would ship an index.ts whose first act is
     # `Cannot find module "./diaglog.ts"` on every lane. test_diaglog_routing.ts ASSERTS both halves
@@ -102,6 +109,14 @@ case "$EXT" in
     # Registered here beside the array it belongs to, and appended rather than folded into the literal:
     # `test_deploy_closure.ts` reads that line by exact text and prints how many names it finds there.
     GATES+=(test_ack_author_leaf.ts)
+    # The version reader's truth table joins the same arm by the lead's word on the gate-list question
+    # (dispatch wren-23-076c61, verbatim: "MY WORD on the gate-list question: YES, register
+    # test_ext_version.ts into the deploy arm's run array — additive, the feature earns its cells").
+    # It LOADS index.ts through the stub-plugin form like test_renewal_realm.ts does, so it belongs to
+    # this arm and not to the repo-level appends below; appended with += because the literal line above
+    # is read by exact text in test_deploy_closure.ts, and registration must not re-aim a pinned line.
+    # Its verdict carriage is process.exitCode, never a top-level process.exit (test_exit_class.ts).
+    GATES+=(test_ext_version.ts)
     # NOT deploy gates, on purpose: these need docker and an image, and a deploy gate that depends on
     # host tooling is a gate that fails for reasons unrelated to the code (the same lesson that put
     # `env -u MQTT_LEAD_NICK` below). They are PHYSICAL checks, and this array is now READ, not just
