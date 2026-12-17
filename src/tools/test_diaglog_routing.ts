@@ -265,6 +265,25 @@ writeFileSync(join(stubDir, "pi-ca.ts"), `export const defineTool = (t) => t;\ne
 const sinkDir = mkdtempSync(join(tmpdir(), "iid11-sinks-"));
 process.env.MQTT_DIAG_LOG = join(sinkDir, "diag.log");
 process.env.MQTT_EXIT_LOG = join(sinkDir, "lane-exits.log");
+
+// THE BROKER LAYER AND THE TRANSPORT LAYERS ARE OPERATOR STATE TOO, AND THIS FILE WAS READING THEM.
+// Measured at d79e50e8 on bun 1.4.4 with nothing but the environment changed: with the host's own TLS
+// pins exported, this file threw `no shipped \`message\` listener is captured` at the injectLine guard
+// and exited 1; deleting those same variables made the identical sha exit 0 with 192 cells. Two inherited
+// inputs decided it. (1) TLS: the cells mount a PLAINTEXT loopback URL, and tlsopts refuses a pinned CA
+// beside a plaintext URL (`transportDecision`, rule 3 — "the operator clearly meant TLS"), so the session
+// never reaches `client.on("message")` and the capture array stays empty. (2) LOCATION: the G2 mount runs
+// before the first `process.env.MQTT_URL` assignment further down, so on a box whose site config carries
+// no usable `mqttUrl` the entry resolves NO broker and refuses before connecting either.
+// The cure is the one three sibling gates already ship — `test_owed_notice.ts:86-93`,
+// `test_hold_journal.ts:77-82`: point `TABICHAT_CONFIG` at a file that does not exist so the site layer
+// cannot answer, name the loopback URL before any mount, and delete every name in `TLS_ENV` taken from the
+// module that owns it so the list cannot drift. A gate that measures routing decides its own inputs; what
+// an operator exported is somebody else's test. No shipped behaviour moved and no assertion was relaxed.
+process.env.TABICHAT_CONFIG = join(sinkDir, "no-site-file.json");
+process.env.MQTT_URL = "mqtt://127.0.0.1:18830";
+const { TLS_ENV } = await import("../extensions/tabichat/tlsopts.ts");
+for (const name of Object.values(TLS_ENV)) delete process.env[name as string];
 plugin({
   name: "iid11-entry-externals",
   setup(b) {
