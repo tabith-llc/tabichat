@@ -2383,6 +2383,14 @@ console.log("\n== iid 17: the age rule, its one support, and the plant that prov
     /resumeRefusal: handoffRefusal\(\)/.test(arvSite[0]), false);
   check("iid 45 recut POSITIVE CONTROL — hand that field back its own walk and the NEGATIVE above reddens",
     /resumeRefusal: handoffRefusal\(\)/.test(arvSite[0].replace("resumeRefusal: handoffRefusal(handoffScan),", "resumeRefusal: handoffRefusal(),")), true);
+  // iid 45 AC4 over what the door EMITS. Every cell above reads the pure function or the verdict's
+  // wiring; none of them reads the two sentences the door actually publishes, so the sentence #45 was
+  // filed to end could be typed straight back into them and the suite would stay green. This slices the
+  // admitted branch out of the shipped file and counts the record's own interpolation in BOTH of them.
+  const emitSite = /if \(arv\.ok\) \{[\s\S]{0,1600}?\n    \}/.exec(indexCode) ?? [""];
+  check("iid 45 AC4 EMITTED (a grep over the shipped door's admitted branch, and it says so): BOTH published sentences carry the composed record, and neither carries the blanket claim",
+    [(emitSite[0].match(/\$\{doorNote\}/g) || []).length, emitSite[0].includes("the handoff is on disk"), emitSite[0].includes("handoff is on disk;"), emitSite[0].replace("— ${doorNote};", "— handoff is on disk;").includes("handoff is on disk;")],
+    [2, false, false, true]);
 
   // ── THE COMPOSED VERDICT, EXECUTED against a real directory ────────────────────────────
   // The three cells above pin the WIRING. A grep cannot say whether the composed door tells one
