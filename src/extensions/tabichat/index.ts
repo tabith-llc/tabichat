@@ -2626,6 +2626,24 @@ export default function (pi: ExtensionAPI) {
         // still runs on the payload id, because that half answers the publisher's own watch, not authorship.
         const au = ackAuthorVerdict(topic, room, msg.by as string);
         if (!au.ok) {
+          // TWO refusals meet in this one branch and only one of them is a surprise. A seat publishes
+          // every receipt TWICE — an in-flight copy on the flat `_ctl`, and the retained copy under
+          // `_ctl/<sender>/<id>` that RECORDS — so a copy arriving on the flat topic attests no writer
+          // BY CONSTRUCTION. Reading that as a failure made a healthy channel look like it was losing
+          // receipts, which is why the flat topic now gets an informative line naming WHY it is expected,
+          // while every other shape that attests nothing keeps the loud refusal below untouched: the
+          // retired one-level board, a leaf outside the room's grammar, and a payload naming a writer
+          // other than its own leaf. Neither branch records anything — the verdict decides that alone.
+          // WHAT THIS LINE DOES NOT CLAIM: that a recording copy exists. One frame cannot show it, and a
+          // publisher that writes ONLY the flat copy (`src/src/tabichat_cli.py`, `ack_id`) has no recorded
+          // receipt — true before this change and true after it, because nothing here moves a record.
+          if (topic === controlTopic(room)) {
+            diag("INFO",
+              `[tabichat][ack] receipt copy on the flat control topic ${topic}: this topic names no writer by design, `
+                + `so no authorship was refused here. The copy that RECORDS is a sender's own, under `
+                + `${controlTopic(room)}/<sender>/<id>.`);
+            return;
+          }
           notice("record-only", `[tabichat][ack] receipt dropped: ${au.why}. Nothing was recorded.`);
           return;
         }
