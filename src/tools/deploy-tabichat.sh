@@ -94,6 +94,14 @@ case "$EXT" in
     # Its acceptance test is AGREEMENT with the shipped gate on the same sheet in the same process, not a pass
     # count: the tool it judges exists because a hand-written copy of that bar drifted in both directions.
     GATES=(test_mention.ts test_ctxwarn.ts test_errnote.ts test_exitlog.ts test_roommsg.ts test_notice_prefix.ts test_mentionq.ts test_laneadmin.ts test_broker.ts test_steer.ts test_ctx_scope.ts test_ctx_handle.ts test_tlsopts.ts test_diaglog_routing.ts test_roomlog.ts test_deploy_closure.ts test_preflight_renew.ts test_force_gate.ts typecheck_ext.ts)
+    # The authorship leaf joins this arm for the reason the coverage census exists: a check sitting in
+    # src/tools/ that no array names is a check nobody runs. It proves the receipt board takes an ack's
+    # writer from the topic leaf and not from the payload, both directions plus six negatives. It is a
+    # `.ts` and it needs no broker, no fixture and no docker-bound path — its inputs are three shipped
+    # modules, two index.ts files read as text, and one fixed timestamp — so it is GATES and not PHYSICAL.
+    # Registered here beside the array it belongs to, and appended rather than folded into the literal:
+    # `test_deploy_closure.ts` reads that line by exact text and prints how many names it finds there.
+    GATES+=(test_ack_author_leaf.ts)
     # NOT deploy gates, on purpose: these need docker and an image, and a deploy gate that depends on
     # host tooling is a gate that fails for reasons unrelated to the code (the same lesson that put
     # `env -u MQTT_LEAD_NICK` below). They are PHYSICAL checks, and this array is now READ, not just
