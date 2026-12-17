@@ -106,16 +106,40 @@ export interface StrikeNote {
 }
 
 /**
+ * Is this interval one that could have happened? Three things have to hold before a gap may add to a
+ * count, and the middle one is the finding this guard exists for:
+ *   1. finite — a NaN reading (no clock, a poisoned subtraction) must not pass a comparison by accident;
+ *   2. POSITIVE — measuring a gap's MAGNITUDE against the window is the defect: `Date.now()` stepping
+ *      backwards hands back -8000, `Math.abs` thinking of it as "8 seconds, well inside" would fire a
+ *      restart trigger from ONE death, and a false restart is worse than silence. An NTP correction or a
+ *      suspend/resume produces exactly this shape, so it gets its own answer instead of hiding in a
+ *      magnitude test;
+ *   3. within the window — the original rule, unchanged for legitimate forward intervals.
+ *
+ * A non-positive or non-finite gap therefore OPENS A NEW COUNT, the same as an expired one: the clock
+ * lied, so there is no evidence of a pair, and the honest state is one death and no trigger. The stamp
+ * still advances to `nowMs`, because refusing to record a reading would leave the NEXT gap measured
+ * against a timestamp this same function already knows to be untrustworthy.
+ */
+export const plausibleGap = (gapMs: number | null, windowMs: number): boolean =>
+	gapMs !== null && Number.isFinite(gapMs) && gapMs > 0 && gapMs <= windowMs;
+
+/**
  * Count one death. A death arriving after the window OPENS A NEW COUNT rather than adding to the old
  * one, which is the half that matters: ten minutes apart are two episodes, and treating them as one
  * would fire on every unlucky afternoon. The pair fires exactly once — on the second death — and the
  * third death inside the same open window reports `fires:false` with `strikes:3`, so a caller can see
  * an episode growing without being told about it repeatedly.
+ *
+ * Two deaths in the SAME millisecond (gap 0) also open a new count: `plausibleGap` requires a positive
+ * interval, and two readings stamped identically carry no ordering between them, so claiming a pair from
+ * them would be claiming an order nobody observed. Stated here because it is a behaviour change and a
+ * reader should not have to discover it in a test.
  */
 export function noteStrike(s: StrikeState, nowMs: number, windowMs: number = STRIKE_WINDOW_MS): StrikeNote {
 	const prev = s.lastDeathAtMs;
 	const gapMs = prev === null ? null : nowMs - prev;
-	if (gapMs !== null && gapMs <= windowMs) {
+	if (plausibleGap(gapMs, windowMs)) {
 		s.strikes += 1;
 	} else {
 		s.strikes = 1;

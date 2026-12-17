@@ -25,6 +25,11 @@ const {
 	writeRequestMeta,
 	writeErrorMeta,
 	appendRevival,
+	// tabichat#25 clock-direction cells — the pair counter and the guard that reads an interval
+	newStrikeState,
+	noteStrike,
+	plausibleGap,
+	STRIKE_WINDOW_MS,
 	MAX_ERROR_EVENTS,
 	MAX_REQUEST_LINES,
 	ERROR_TEXT_MAX,
@@ -293,6 +298,67 @@ reset();
 
 appendRevival("s-direct", 2);
 check("revival line is id + count only", raw(REVIVALS).includes("s-direct revived") && !raw(REVIVALS).includes(SECRET), true);
+
+
+// ─── tabichat#25 FORWARD-FIX — the interval must be possible, not merely small ──────────────────────
+// The reviewer's arithmetic held on every forward case, and one blocking defect survived it: the guard
+// compared a gap's MAGNITUDE against the window, so a clock stepping BACKWARDS handed back a negative
+// gap that satisfied `<= windowMs` and fired a restart trigger from a SINGLE death. A false restart is
+// worse than silence, so both directions are pinned below and the shipped call site feeds `Date.now()`,
+// which is exactly the source of an NTP correction or a suspend/resume step.
+{
+	const W = STRIKE_WINDOW_MS;
+	const vec = (times: number[]) => {
+		const st = newStrikeState();
+		return times.map((t) => noteStrike(st, t, W));
+	};
+	// THE NEW NEGATIVE: a backwards step must NOT fire. Before the fix this vector ended fires:true.
+	const back = vec([1_000_000, 992_000]);
+	check("clock BACKWARDS (-8000ms): does NOT fire — one death cannot be a pair",
+		[back.map((n) => n.fires), back.map((n) => n.strikes)], [[false, false], [1, 1]]);
+	check("and the impossible interval is still REPORTED rather than hidden, so a reader can see why",
+		back[1].gapMs, -8000);
+	// THE OLD GUARANTEE, re-proved after the change: a genuine second death inside a forward window fires.
+	const fwd = vec([1_000_000, 1_004_000]);
+	check("clock FORWARD inside the window: DOES fire on the second death",
+		[fwd.map((n) => n.fires), fwd.map((n) => n.strikes), fwd[1].gapMs], [[false, true], [1, 2], 4000]);
+	// The inclusive seam, both sides, unchanged by this fix.
+	check("seam INSIDE at exactly the window value still fires", vec([0, W]).map((n) => n.fires), [false, true]);
+	check("seam OUTSIDE one millisecond past it does not", vec([0, W + 1]).map((n) => n.fires), [false, false]);
+	// Two more intervals that are not evidence of a pair, and were previously indistinguishable from one.
+	check("ZERO gap (two readings stamped identically) does NOT fire — no ordering was observed",
+		vec([5_000, 5_000]).map((n) => n.fires), [false, false]);
+	check("a NaN reading does NOT fire and does not poison the count either",
+		vec([5_000, Number.NaN]).map((n) => n.fires), [false, false]);
+	check("an expired FORWARD gap opens a new count, as before the fix",
+		vec([0, W * 10]).map((n) => n.fires), [false, false]);
+	// Third death inside one open window: the episode grows, and only ONE line ever fires.
+	check("a third death inside the same window reports strikes 3 and fires NOTHING again",
+		vec([0, 4_000, 8_000]).map((n) => [n.fires, n.strikes]), [[false, 1], [true, 2], [false, 3]]);
+	// THE PLANT: restore the magnitude-only comparison in memory and the new negative reddens. The
+	// shipped bytes are never touched — this is the proof that the cell above can fail.
+	const magnitudeOnly = (gapMs: number | null, windowMs: number): boolean =>
+		gapMs !== null && Math.abs(gapMs) <= windowMs;
+	const plantedFires = (() => {
+		let strikes = 0;
+		let last: number | null = null;
+		const out: boolean[] = [];
+		for (const t of [1_000_000, 992_000]) {
+			const gap = last === null ? null : t - last;
+			strikes = magnitudeOnly(gap, W) ? strikes + 1 : 1;
+			last = t;
+			out.push(strikes === 2);
+		}
+		return out;
+	})();
+	check("PLANT: the magnitude-only guard FIRES on that same backwards step — which is the defect",
+		plantedFires, [false, true]);
+	check("PLANT: and the shipped guard rejects an interval the magnitude test accepts",
+		[magnitudeOnly(-8000, W), plausibleGap(-8000, W)], [true, false]);
+	check("PLANT: the shipped guard still accepts every legitimate forward interval the old one did",
+		[plausibleGap(0, W), plausibleGap(1, W), plausibleGap(W, W), plausibleGap(W + 1, W), plausibleGap(null, W),
+			plausibleGap(Number.NaN, W)], [false, true, true, false, false, false]);
+}
 
 console.log(failed === 0 ? "\nall checks pass" : `\n${failed} check(s) failed`);
 process.exitCode = failed === 0 ? 0 : 1;
