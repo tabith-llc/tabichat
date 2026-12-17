@@ -254,20 +254,47 @@ for k in $(find "$SCR/secret" \( -name '*.key' -o -name 'key.pem' \)); do
   [ "$m" = "-rw-------" ] || nbad=$((nbad + 1))
 done
 check "and all $n0600 of them are 0600" "$nbad" "0"
-say "THE SHIPPED DEFAULTS — the repo's own roster and include parse and produce a complete ACL"
+say "THE SHIPPED DEFAULTS — what ships after the roster left: absence refuses loudly, a supplied roster mints"
+# 0112b32 ("broker: the internal roster leaves the repo for its private home") moved the site roster off
+# the public face, and the generator's own header states why: "this repo ships no roster, because a roster
+# names a site's own seats." So the contract pinned here is the post-scrub one, in three parts:
+#   1. a run pointed at an ABSENT roster refuses with rc 2, names the resolved path and both ways to
+#      supply nicks, and writes no ACL — hermetic: the input is constructed here, inherited from nothing;
+#   2. on a pristine tree the bare default run resolves the beside-the-script default and refuses the
+#      same way (named skip when a site has placed its own roster there — that face judges differently);
+#   3. a run whose roster the SITE supplies mints, names source and count, and produces the complete ACL
+#      from the tracked include. Its capture feeds the NEXT-STEPS ECHO cells below, so those assertions
+#      consume a real successful run instead of hand-written words.
+# A missing roster reading as success anywhere in these cells is the failure mode this section exists to
+# make impossible; the paired directions are asserted, not assumed.
+ABSENT="$SCR/no-such-roster.txt"
+an=$(env TABICHAT_ROSTER="$ABSENT" sh "$MINT" -o "$SCR/neg-absent" 2>&1); arc=$?
+check "a run pointed at an absent roster refuses (rc=2)" "$arc" "2"
+contains "$an" "no nicks given, and no roster at $ABSENT" "naming the resolved path and the state in one sentence"
+contains "$an" "pass the nicks or set TABICHAT_ROSTER" "carrying both ways to supply nicks"
+lacks "$an" "acl-generated.conf" "the refusal says nothing a green run would say"
+check "and the refused run generated no ACL (0 user lines)" "$(count '^user CN=' "$SCR/neg-absent/acl-generated.conf")" "0"
+if [ ! -f "$REPO/docs/broker/roster.txt" ]; then
+  pn=$(sh "$MINT" -o "$SCR/neg-pristine" 2>&1); prc=$?
+  check "on a pristine tree the bare default run resolves the beside-the-script roster and refuses (rc=2)" "$prc" "2"
+  contains "$pn" "docs/broker/roster.txt" "naming the default path beside the script"
+  contains "$pn" "pass the nicks or set TABICHAT_ROSTER" "with both remedies, as probe-shipped"
+else
+  ok "a site roster sits beside the script on this face — the absence half is that site's contract; the supplied-roster cells below still judge the mechanism"
+fi
 SD="$SCR/shipdefaults"
-sd=$(sh "$MINT" -o "$SD" 2>&1); rc=$?
-check "the default run uses docs/broker/roster.txt (rc=0)" "$rc" "0"
-contains "$sd" "docs/broker/roster.txt" "naming the tracked roster it read"
+ship_nicks=$(sed -e 's/#.*//' "$ROSTER" | tr -d ' \t\r' | grep -v '^$' | grep -c '' || true)
+sd=$(env TABICHAT_ROSTER="$ROSTER" sh "$MINT" -o "$SD" 2>&1); rc=$?
+check "a site-supplied roster mints (rc=0)" "$rc" "0"
+contains "$sd" "$ship_nicks from the tracked roster $ROSTER" "naming the roster as its source with the count"
 contains "$sd" "supplementary include: $REPO/docs/broker/acl-supplementary.conf" \
   "and naming the tracked include with its line count"
 check "so the shipped ACL carries the operator grant" \
   "$(count '^user CN=operator$' "$SD/acl-generated.conf")" "1"
-# one seat block per roster nick, plus the one included non-seat identity
-ship_nicks=$(sed -e 's/#.*//' "$REPO/docs/broker/roster.txt" | tr -d ' \t\r' | grep -v '^$' | grep -c '' || true)
+# one seat block per roster nick, plus the one included non-seat identity — the expected count is COMPUTED
+# from the fixture roster at run time, never written as a literal that could drift from it
 ship_blocks=$(count '^user CN=' "$SD/acl-generated.conf")
 if [ "$ship_blocks" = "$((ship_nicks + 1))" ]; then
-
   ok "roster nicks $ship_nicks + the included operator = $ship_blocks blocks"
 else
   bad "roster nicks plus the included operator equals the block count" "nicks=$ship_nicks blocks=$ship_blocks"
