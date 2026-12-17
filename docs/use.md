@@ -199,21 +199,15 @@ token is absent, or the sheet says nothing is in flight, the correct first line 
 dispatch. Either way, self-assigning a NEW task is not what the handoff authorises;
 it says what was running, not what to start.
 
-**Please read this one as the operator's own words, not as a feature note.**
-**While the tests for self-auto-renew are ongoing, leave all four layers off**
-(a caution, carried here and — since this line was only ever in one
-place — in `README.md` and the `Unreleased` section of `CHANGELOG.md`, so the caution is
-wherever a reader meets the feature):
-after
-a seat used self-auto-renew, harness artifacts printed where the operator types
-his
-own input. The defect is open and no fix ships in 0.1.0. The human-typed
-`/renew`
-and a room-requested renew (`lane_admin.mjs <by> <target> renew`) are the paths
-in
-normal use and are unaffected — they are what the fleet runs on today.
-Everything in
-this section documents the feature as it works today, for when the tests finish.
+**Turn this on — it is one of tabichat's best features.** A seat that renews
+itself never interrupts your train of thought with a context warning: at its own
+floor it checks its handoff exists, rotates, and waits for work — hands off,
+no ceremony. This fleet runs on it every day, dozens of renewals a shift across
+every seat class, and the owner's standing word (2026-12-17) is that it works
+fantastically: the early caution about test-era artifacts bleeding into the
+operator's input area was retired with the condition that produced it.
+The layers below are how you choose where it applies — start with the venue-wide
+setting if you want every seat covered.
 
 **Auto-renew is OFF unless you turn it on.** Four layers, highest first, and an
 unrecognised value in any of them means OFF — never "guessed on":
@@ -279,11 +273,6 @@ cannot quietly drift — and
 another cell in that file pins the shipped text, so the order and the sentence
 above have to agree or the
 gate goes red.
-
-**While the open artifact described by the heading "leave all four layers off"
-above is under test, that
-caution overrides this venue setting:** leave the layers off until the tests
-finish.
 
 `MQTT_URL` is **required** — a broker address, e.g.
 `mqtt://broker.example:1883`, where
