@@ -3,10 +3,10 @@
 Four files, one script, and a hard boundary.
 
 **The boundary: everything in this directory is an ARTIFACT. No lane applies it to a broker.**
-The broker host is outside the delegated host-config surface, so what is released here is
-*implementation on a branch*: this directory and the client half of that branch. `mosquitto` was
-never reloaded, `/etc/mosquitto` was never written, no CA was minted on the operator's box, and no
-port was opened — by this change or by any file here.
+The broker host belongs to the operator, so what is released here is *implementation on a
+branch*: this directory and the client half of that branch. `mosquitto` was never reloaded,
+`/etc/mosquitto` was never written, no CA was minted on the operator's box, and no port was
+opened — by this change or by any file here.
 
 | file | what it is | applied by |
 |---|---|---|
@@ -53,12 +53,12 @@ Whatever names you choose, set them explicitly — the defaults here document th
 recommend a roster. (The full env table is in `README.md`, section **“Site names are settings —
 they MUST BE CONFIGURED”**.)
 
-## Why a dedicated CA and not the venya core CA
+## Why a dedicated CA and not the core product CA
 
-A chat harness must not share trust material with the product's CA-trust roots. That is the
-`#536` (pinned-CA-only) / `#541` (refuse loudly, no rewrap) / `#538` (split) boundary, ruled hard
-enough that the mint script offers no option pointing at the core CA. The venya fleet's CA is not a
-dev convenience.
+A chat harness must not share trust material with the product's CA-trust roots. That is a
+pinned-CA-only / refuse-loudly-with-no-rewrap / full-split boundary, held firmly enough that the
+mint script offers no option pointing at the core CA. The core product's CA is not a dev
+convenience.
 
 ## Why client certificates and not a shared password
 
@@ -80,9 +80,9 @@ silent at once. The dual-**read** half is already in the extension.
 
 ## Four things the loopback broker proved that reading the config could not
 
-The design block in `features/tabichat-mqtt-broker-auth.md` says in its own words that it is "a
-shape to verify on the box, not to paste blind". Verifying it found four errors, three of which stop
-the broker from starting at all:
+The design this directory implements says in its own words that it is "a shape to verify on the
+box, not to paste blind". Verifying it found four errors, three of which stop the broker from
+starting at all:
 
 1. **`acl_file` in the global block under `per_listener_settings true` is a load error** — `"The
    'acl_file' option requires a listener to be defined first."` Paste the block as written and
@@ -90,8 +90,7 @@ the broker from starting at all:
    the per-listener anonymous flag live inside the listener — on 2.1.x that flag is
    `listener_allow_anonymous`, and `allow_anonymous` there prints a deprecation. The flag is
    posture, not the door: a credential-free connect is refused by `use_subject_as_username` (no
-   client certificate, no username) whatever the flag says — arms D/E/F of the leg-1788 grade
-   (`wave67-specs-20261121/flash2-report-1788-nonauthor-grade-c-pile-20261121.md`) held the refusal
+   client certificate, no username) whatever the flag says — every measured arm held the refusal
    with the flag at `true` and admitted the connect only when the username line went.
 2. **`tls_version tls1.3` is not a value mosquitto accepts** — `"Unsupported tls_version
    \"tls1.3\"."` The spelling is `tlsv1.3`.
@@ -117,16 +116,14 @@ vacuously. The paired positives are what caught it.
 Three different things get called "the mosquitto version". Naming one without saying which is how a page
 misinforms somebody, so each has its own line and its own command.
 
-**The package installed on the broker host.** Run there, as an account that has a shell there — a lane shell
-on this fleet's broker host exists today, which is what an older note in this file ("no lane has a shell on
-the broker host") got wrong; that sentence described the access of the 2.0.21 era:
+**The package installed on the broker host.** Run there, as an account that has a shell there:
 
-    dpkg -s mosquitto | grep ^Version        # re-read 2026-11-20: 2.1.2-0mosquitto1~trixie1
+    dpkg -s mosquitto | grep ^Version        # example answer: Version: 2.1.2-0mosquitto1~trixie1
 
 **The binary inside the image the fixture starts.** The host's package tells you nothing about this, and on
 a box whose broker only ever runs in a container there is no host `mosquitto` to ask at all:
 
-    docker exec <container> mosquitto -h | head -1     # 2026-11-20, this image: mosquitto version 2.1.4
+    docker exec <container> mosquitto -h | head -1     # example: mosquitto version 2.1.4
 
 **The daemon that is actually running, as any client sees it.** This is the only one of the three that
 answers about the process carrying your room, and it is a different object from `-h`: `mosquitto -h` prints
@@ -134,9 +131,9 @@ a version and starts nothing, while `$SYS/broker/version` is published by a live
 
     mosquitto_sub -h <broker> -p <port> <the tls options your posture needs> -t '$SYS/broker/version' -C 1
 
-Two limits, stated rather than left to be discovered. The fleet's *running* daemon was not re-read at this
-pen — the 2.1.2 above is the package, and a host that was upgraded without restarting its broker is exactly
-the case where those two numbers differ, so read the third command before you rely on it. And inside the
+Two limits, stated rather than left to be discovered. The number above is an example package answer —
+a host that was upgraded without restarting its broker is exactly the case where a package version
+and a running-daemon version differ, so read the third command before you rely on it. And inside the
 fixture the `$SYS` route returns nothing to an authenticated client within 20 seconds, measured on the
 artifact's own bytes with the phase-1 ACL, while the same read answers at once against the image's default
 config — which is what closing "free `$SYS` reconnaissance" looks like from the inside. Use the `docker exec`
@@ -152,7 +149,7 @@ a dated claim about registry state and is now wrong: the resolved build is 2.1.4
 re-derive it the day you run:
 
     docker image inspect --format '{{json .RepoDigests}}' eclipse-mosquitto:2
-    # 2026-11-20: ["eclipse-mosquitto@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"]
+    # example: ["eclipse-mosquitto@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"]
 
 What the faces agree on, in words the daemon prints itself. Booting this artifact's own rendered config on
 the 2.1.4 image logs two notices before it binds:
@@ -173,8 +170,8 @@ third boot message, the one about ACL file permissions.
 
 Everything above assumes mosquitto arrived from a package manager. This section is for the other shape, which
 is what most of this repository's own proof runs on: the broker in a container, on loopback, with the
-artifact's bytes. Twelve points, each carrying the command that proves it; every measurement below was taken
-on 2026-11-20 from a run of `src/tools/broker-fixture.sh` against the image named above.
+artifact's bytes. Twelve points, each carrying the command that proves it; every measurement below
+comes from a run of `src/tools/broker-fixture.sh` against the image named above.
 
 The two commands, if all you want is the fixture:
 
@@ -283,7 +280,7 @@ for a file that exists on the host and is world-readable, because inside the con
 mount a config of your own, re-run the enumerate-and-diff step above before you reload, and remember that what
 this repository proves is the shipped artifact.
 
-**10 — The PKI in a container run is throwaway: two days, minted per run, never the fleet CA.** See
+**10 — The PKI in a container run is throwaway: two days, minted per run, never your live CA.** See
 `docs/tls-operations.md`, section 8, for the mint and re-mint commands and the clock-skew case (a laptop that
 sleeps across a boundary reports a certificate that is not yet valid or has expired, and the answer is to
 re-mint, not to widen the life).
@@ -320,9 +317,9 @@ is no longer in the file has no way to tell you it is missing. So this is the pr
 install of a generated ACL, in order, and a non-empty diff is a STOP rather than a warning:
 
 1. **Find the in-service file, by name, from the broker's own config** — never from a remembered path:
-   `grep -rn acl_file <conf-dir>/ <conf-dir>/conf.d/`. On this fleet's broker host that reads
-   `/etc/mosquitto/acl-generated.conf`, and `/etc/mosquitto/acl.conf` **does not exist** — an install
-   aimed at a name the daemon never reads is a no-op that reports success.
+   `grep -rn acl_file <conf-dir>/ <conf-dir>/conf.d/`. Where the config points `acl_file` at a
+   generated name, that read returns the in-service path, and an install aimed at a different name —
+   one the daemon never reads — is a no-op that reports success.
 2. **Enumerate the identities in service:** `grep '^user CN=' <the in-service file>`.
 3. **Enumerate what the tracked inputs produce**, by running the generator into a scratch directory
    (a throwaway CA, its own dir, destroyed after): `grep '^user CN=' <scratch>/acl-generated.conf`.
@@ -339,8 +336,8 @@ counts is the whole signal — what a name is, and whether it should be there, i
 
 Why step 1 comes first: the minter's own next-steps block prints `/etc/mosquitto/acl.conf` (and
 `docs/broker/acl.conf` is the tracked specimen for that name, titled for it at its line 1). That is a
-**site default, not a fact about a running host** — a host may point `acl_file` at another name, and on
-this fleet's broker host it does. Nothing here changes the shipped default; the rule is that the
+**site default, not a fact about a running host** — a host may point `acl_file` at another name,
+and many sites do. Nothing here changes the shipped default; the rule is that the
 config answers the question, in the words of the file it loads.
 
 ## The order that does not strand a lane
@@ -351,9 +348,8 @@ config answers the question, in the words of the file it loads.
 2. this branch's client bytes are deployed and every lane is restarted in one window with
    `MQTT_URL=mqtts://…:8883` and the three TLS paths exported — paths only, so nothing secret
    transits the room;
-3. the owner deletes 1883. There is no localhost-only interim: that was asked and refused
-   ("no. do not make 1883 localhost-only. permanently. we will fix phase 1 and then delete 1883
-   permantly");
+3. the owner deletes 1883. There is no localhost-only interim: that was asked and refused —
+   phase 1 gets fixed first, and then 1883 is deleted for good;
 4. later, as its own change: apply `acl-generated.conf` (phase 2) *and then* turn on
    `MQTT_SENDER_TOPIC=1` lane by lane — **after the enumerate-and-diff above has been run on the
    in-service file and read.** Never the other way round, and never both in one step.
@@ -399,16 +395,15 @@ with **no broker option set at all**, and an expired leaf does not come back out
 restart. So the client half is complete on its own, and the broker line below is the operator's choice to
 add, not a requirement of this change — proposed here, applied by you, never by a lane:
 
-    retain_expiry_interval <value>   # read the unit in your own mosquitto.conf(5); this leg could not
+    retain_expiry_interval <value>   # read the unit in your own mosquitto.conf(5); do not guess it
 
-The unit is deliberately not stated: the documentation host was unreachable from this box and no local
-`mosquitto.conf(5)` exists to read it from, and a guessed unit in a line that runs on a broker is worse
-than a blank. The option PARSES at the fixture's build (a misspelling of it is refused at startup) and
-setting it changed nothing observable in these cells, which is the honest limit of what was measured.
-Re-derive the version gap yourself before relying on any of it: the fixture runs the image this script
-defaults to, the fleet's broker was re-read `mosquitto 2.1.2` (command above), and
+The unit is deliberately not stated: a guessed unit in a line that runs on a broker is worse than a
+blank, and only your own `mosquitto.conf(5)` answers it. The option PARSES at the fixture's build (a
+misspelling of it is refused at startup) and setting it changed nothing observable in these cells,
+which is the honest limit of what was measured. Re-derive the version gap yourself before relying on
+any of it: the fixture runs the image this script defaults to, and
 `TABICHAT_FIXTURE_IMAGE=<that build> sh src/tools/broker-fixture.sh up` is the command that closes it.
 
-Step 3 and step 2 are the same act as far as the fleet is concerned, which is why they are numbered
-apart: every lane today connects `mqtt://…:1883`, so an anonymous port is what is holding the room
-together while it is the defect.
+Step 3 and step 2 are the same act as far as the site is concerned, which is why they are numbered
+apart: until the cutover every lane connects `mqtt://…:1883`, so an anonymous port is what is
+holding the room together while it is the defect.

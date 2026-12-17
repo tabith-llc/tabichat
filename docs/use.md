@@ -173,7 +173,7 @@ than "not authorized", and why `LANE_ADMIN_SHUTDOWN` stays off by default.
 Broker
 authentication is a separate, held item.
 
-**A renewed seat publishes nothing room-wide, and that is deliberate.** Fleet law `R-3007` retired
+**A renewed seat publishes nothing room-wide, and that is deliberate.** A settled design decision retired
 the room-wide comms-state line: no hold at refresh, no restore at wake, from any door. The reason is
 cost and obedience in one — the line lands in every lane's context and is paid for by every seat,
 and no seat that loads the law obeys it. A verdict addressed to the lead nick travels whether or not
@@ -211,7 +211,7 @@ own input. The defect is open and no fix ships in 0.1.0. The human-typed
 `/renew`
 and a room-requested renew (`lane_admin.mjs <by> <target> renew`) are the paths
 in
-normal use and are unaffected — they are what the fleet runs on today.
+normal use and are unaffected.
 Everything in
 this section documents the feature as it works today, for when the tests finish.
 
@@ -247,12 +247,12 @@ ends in **wait for a dispatch**. Waking with notes is not authorisation to
 resume
 work — read [AGENTS.md](../AGENTS.md) for the seat's side of that.
 
-Default is OFF in code. **On this box the site file says
+Default is OFF in code. **A site that wants it sets the site file to
 `{ "autoRenew": true }`** — the point of the feature is for the operator not to
 manage agents renewing themselves, hands off —
-and it was proven live: a lane started with no flag and
-no env read the site
-layer and announced `auto-renew ON … (from site file (autoRenew))`. **That
+and the proof is mechanical: a lane started with no flag and
+no env reads the site
+layer and announces `auto-renew ON … (from site file (autoRenew))`. **That
 announcement is the `notify`
 sentence and it still reads that way.** The separate **persistent status line**
 now reads **`🍄 tabichat`**
@@ -594,7 +594,7 @@ So whatever launches this module carries that name twice — in the launcher lin
 beside it in its env — and the broker's ACL is minted for the name it actually uses:
 a seat whose identity and grant disagree is the case that posts fine and attributes
 nothing. **What it posts is a reminder, not an assignment** — the
-lane that carries the duty does so because whoever runs the fleet dispatched it,
+lane that carries the duty does so because whoever runs the site dispatched it,
 and no timer changes that.
 
 **A fire is not finished until the broker answers it.** Every post this module
