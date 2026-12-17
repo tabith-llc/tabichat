@@ -203,8 +203,7 @@ it says what was running, not what to start.
 itself never interrupts your train of thought with a context warning: at its own
 floor it checks its handoff exists, rotates, and waits for work — hands off,
 no ceremony. This fleet runs on it every day, dozens of renewals a shift across
-every seat class, and the owner's standing word (2026-12-17) is that it works
-fantastically: the early caution about test-era artifacts bleeding into the
+every seat class, and it works fantastically in daily use — the early caution about test-era artifacts bleeding into the
 operator's input area was retired with the condition that produced it.
 The layers below are how you choose where it applies — start with the venue-wide
 setting if you want every seat covered.
