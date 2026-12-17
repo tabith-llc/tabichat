@@ -99,14 +99,14 @@ not
 to smooth over.
 
 The version lives in `src/extensions/tabichat/package.json` (`"version":
-"0.1.5"`). Two things worth saying plainly about that:
+"0.1.6"`). Two things worth saying plainly about that:
 
 - **`"private": true` is set, and it is not an accident to tidy.** The package
   is
   never published to a registry, so a tabichat release is a **git tag plus a
   clone-and-run install** (`INSTALL.md`), not `npm install tabichat`.
 - **A running seat says which version it is.** At startup the extension prints
-  `[tabichat] v0.1.5 loaded — /tabichat-version to check anytime`, and
+  `[tabichat] v0.1.6 loaded — /tabichat-version to check anytime`, and
   `/tabichat-version` repeats it on demand. The number is read from the
   `package.json` beside the extension at load, and the deploy carries that file,
   so an installed box reports what it ships. If the read ever cannot happen — no
