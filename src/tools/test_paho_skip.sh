@@ -127,6 +127,32 @@ check "the shell SHGATES array is not empty in the shipped tree (>=1)" \
       "$([ "$(members_of "$REPO/$DEP_REL" SHGATES | grep -c .)" -gt 0 ] && echo yes || echo no)" "yes"
 
 # --------------------------------------------------------------------- scratch trees of this face
+# WHY THE SCRATCH TREE CARRIES A RELEASE STATE, AND WHY IT IS THIS SHAPE. `git archive` hands out a tree
+# with no `.git`, so every behaviour cell below simulated a deploy in which the shipped python roster ran
+# against a repository that carries no tags — and `test_release_line.py` takes its denominator from the
+# newest release tag, so it refused inside every cell (`FACE: this repository carries no release tag`) and
+# the deploy died one gate before any skip sentence could print. The four red cells measured the fixture,
+# not the exemption. The cure is the CASE 8(d) shape landed at `src/tools/test_gate_words.sh` (merge order
+# 20): give the clone a commit dated at the day its own README plate declares, then an annotated tag at
+# that version. Both facts are READ from the tree every run, so a version bump tracks itself; nothing here
+# hardcodes a release, no shipped gate is edited or narrowed, and `test_release_line.py` runs exactly as
+# shipped and stays free to refuse.
+plate_release_state() { # $1 = a tree dir; sets PLATE_VER / PLATE_DAY from that tree's own README plate
+  PLATE_VER=""; PLATE_DAY=""
+  [ -f "$1/README.md" ] || return 0
+  PLATE_VER=$(sed -n 's/.*Current release: *\([0-9][0-9.]*\), released *\([0-9][0-9-]*\).*/\1/p' "$1/README.md" | head -1)
+  PLATE_DAY=$(sed -n 's/.*Current release: *\([0-9][0-9.]*\), released *\([0-9][0-9-]*\).*/\2/p' "$1/README.md" | head -1)
+  return 0
+}
+tag_fixture_tree() { # $1 = a tree dir that already holds a dated base commit
+  local dest="$1"
+  [ -n "$PLATE_VER" ] && [ -n "$PLATE_DAY" ] || return 0
+  git -C "$dest" tag --list "$PLATE_VER" | grep -qx "$PLATE_VER" && return 0
+  # The day a tag resolves to comes off the tagged COMMIT, so tagging alone would still read today's
+  # Denver day; noon local keeps the derived day equal to the printed day either side of a DST change.
+  GIT_COMMITTER_DATE="${PLATE_DAY}T12:00:00-07:00" \
+    git -C "$dest" tag -a "$PLATE_VER" -m "release $PLATE_VER" >/dev/null 2>&1 || true
+}
 build_tree() { # $1 = path
   local dest="$1"; rm -rf "$dest"; mkdir -p "$dest"
   git -C "$REPO" archive --format=tar HEAD | tar -x -C "$dest" || return 1
@@ -134,6 +160,17 @@ build_tree() { # $1 = path
   for f in $(git -C "$REPO" diff --name-only HEAD) $(git -C "$REPO" ls-files --others --exclude-standard); do
     [ -f "$REPO/$f" ] && cp "$REPO/$f" "$dest/$f"
   done
+  plate_release_state "$dest"
+  git -C "$dest" init -q -b lane-under-test . >/dev/null
+  git -C "$dest" config user.name "$GOOD_NAME"; git -C "$dest" config user.email "$GOOD_MAIL"
+  git -C "$dest" add -A >/dev/null
+  if [ -n "$PLATE_DAY" ]; then
+    GIT_AUTHOR_DATE="${PLATE_DAY}T12:00:00-07:00" GIT_COMMITTER_DATE="${PLATE_DAY}T12:00:00-07:00" \
+      git -C "$dest" commit -q -m "base: the tree under test" >/dev/null
+  else
+    git -C "$dest" commit -q -m "base: the tree under test" >/dev/null
+  fi
+  tag_fixture_tree "$dest"
 }
 strip_other_gates() { # $1 = script path — empty the two arrays this file is not about
   python3 - "$1" <<'PY'
@@ -248,8 +285,20 @@ printf '#!/usr/bin/env python3\nimport paho.mqtt.client\nprint("PLANT-OK")\n' > 
 planted_members=$(members_of "$SCR/plant/$DEP_REL" PYGATES | sort -u)
 planted_derived=$(cd "$SCR/plant/src" && derive_set "$SCR/plant/src" "$planted_members" | sort -u)
 plant_declared=$(members_of "$SCR/plant/$DEP_REL" PYGATES_NO_PAHO | sort -u)
+# The number is THREE on both faces, and that equality is the finding rather than a convenience. The pair
+# this predicate acts on is "dies WITHOUT paho and passes WITH it", but on a paho-less box the second half is
+# not observable, so `derive_set` assumes it (`else rc_yes=0`) and the counted set is simply every member that
+# dies without the client — which is the same three names either way: the two the declared list already
+# carries, `test_wrap_rows.py` and `test_tabichat_cli.py`, plus the plant. The old right-hand side said 2 on a
+# paho-less face, and no box could satisfy it: neither the declared set nor the plant shrinks when paho goes
+# missing. It moves UP here, never down — a floor lowered to admit a reading is the check fitted to the
+# commit, and this cell exists to catch an undeclared paho gate.
+expected_plant_count=3
+if [ "$HAVE_PAHO" = 0 ]; then
+  printf 'note  cell 5 counts %s on a paho-less face: the pair degenerates to its first half, so the names are %s\n' "$expected_plant_count" "$(printf '%s\n' "$planted_derived" | tr '\n' ' ')" >&2
+fi
 check "the planted gate really does die without paho, so the derivation counts it too" \
-      "$(printf '%s\n' "$planted_derived" | grep -c .)" "$([ "$HAVE_PAHO" = 1 ] && echo 3 || echo 2)"
+      "$(printf '%s\n' "$planted_derived" | grep -c .)" "$expected_plant_count"
 check "and the declared list does not name it, so the tripwire must refuse (mismatch)" \
       "$([ "$planted_derived" = "$plant_declared" ] && echo equal || echo differs)" "differs"
 contains "$(printf '%s\n' "$planted_derived")" "gate_needs_paho.py" "the name it would have to be told about"
