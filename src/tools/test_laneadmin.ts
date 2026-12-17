@@ -105,7 +105,7 @@ import { transportDecision } from "../extensions/tabichat/tlsopts.ts";
 // real symbols from the module that owns them (roommsg.ts) — not a string mention of them in the
 // wiring grep further down. This file imported neither, and the AC4 block died on a ReferenceError
 // at the first one and would have died again at the second: a red run, not a green one.
-import { ackTopic, authorVerdict } from "../extensions/tabichat/roommsg.ts";
+import { ackTopic, authorVerdict, idNamespace, idNamespaceNote } from "../extensions/tabichat/roommsg.ts";
 
 let failed = 0;
 let okCount = 0;
@@ -1116,6 +1116,28 @@ check("NEGATIVE (the row's whole point): a line STRICTLY OLDER than the newest o
 check("and the superseded verdict names WHAT beat it, so the lane can say why", (ctlAdmit(LED_BY_LIFT, { ts: 1_500, id: "z" }) as { by?: CtlEntry }).by!.nick, "owner");
 check("the label carries the winner's stamp and id, not just the word", /2\d{3}|1970/.test(supersededHeader("comms:lane11", LED_BY_LIFT)) && supersededHeader("comms:lane11", LED_BY_LIFT).includes("owner-1-abc"), true);
 check("the label says LABELLED NOT DROPPED, and never claims the line is gone", supersededHeader("comms:lane11", LED_BY_LIFT).includes("do not act on it"), true);
+
+// tabichat#22 (flash3's finding at 4cb15ea): the ledger entry names an order that ARRIVED ON THE
+// WIRE from another client, so its id can carry a shape no shipped minter builds — and it now rides
+// the SAME note builder renderAck uses, one naming scheme for received ids.
+{
+  const FOREIGN = "some-other-client-9";
+  const wireEntry = { ts: 4_000, id: FOREIGN, nick: "guest", held: false };
+  check("#22 the fixture id IS a wire-received foreign shape, by the product's own classifier", idNamespace(FOREIGN), "unminted");
+  check("#22 A SUPERSEDED-ROW ID OFF THE WIRE gains the shared note beside it, naming no third scheme",
+    [supersededHeader("comms:lane11", wireEntry).includes(`(id ${FOREIGN}${idNamespaceNote(FOREIGN)})`),
+     supersededHeader("comms:lane11", wireEntry).includes(idNamespaceNote(FOREIGN))],
+    [true, true]);
+  // PAIR: a genuine msgid-shaped id prints EXACTLY as the pre-fix face did — same words, nothing appended.
+  const GENUINE = "owner-7-a1b2c3";
+  check("#22 CONTROL the fixture id IS msgid-shaped, by the same classifier", idNamespace(GENUINE), "msgid");
+  const preFixFace = `${SUPERSEDED_MARK} control line on channel "comms:lane11" — do not act on it: this seat already ` +
+    `obeyed a LIFT from owner at ${new Date(5_000).toISOString()} (id ${GENUINE}), which is newer than this line. Order it after that one, or say why not.`;
+  check("#22 a genuine msgid id renders BYTE-IDENTICAL to the pre-fix face at this printer",
+    supersededHeader("comms:lane11", { ts: 5_000, id: GENUINE, nick: "owner", held: false }), preFixFace);
+  // And the second silence: an absent id is still `none` with nothing appended — absence is not foreign.
+  check("#22 an ABSENT id prints `none` and gains no note either", supersededHeader("comms:lane11", { ts: 5_000, id: "", nick: "owner", held: false }).includes("(id none), which is newer"), true);
+}
 
 // THE REPLAY TEST that would have caught a fooled receiver (row AC3), run as the wire delivered it:
 // hold first, lift second, and THEN the hold arrives again, hours late, from a different session.
