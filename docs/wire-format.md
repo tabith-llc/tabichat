@@ -17,9 +17,15 @@
   field of its own: the `ts` on a room line and the `ts` on a delivery receipt are separate payload
   contracts and are not ranked against a beat.
   Both reading faces (the seat's `roommsg.ts`, the client's `presence.py`) take a stamp that cannot be
-  milliseconds, read it as the other unit, and **say so in the row** — `[s stamp, read as ms]` /
-  `[ms stamp, read as ms]` — because a conversion that leaves no trace cannot be audited afterwards.
-  A stamp that still cannot be ranked after that reads `stale`, never `online`: the unrankable branch is
+  milliseconds and read it as the other unit, so a converted row is never mistaken for an unrankable one.
+  Whether the row then NAMES the conversion differs between them, and the difference is deliberate:
+  the seat's peers face prints `[s stamp, read as ms]`, because there a seconds stamp really is the
+  exception worth flagging; the client's `/names` board prints neither note, because the presence
+  contract above stamps every beat in milliseconds, so on that face the note was a constant decorating
+  every row of a board people read while staffing lanes (iid 36). The audit the note existed for is
+  carried by `norm_ts` and by `tools/test_presence.py`, which pins the conversion and the ceiling on
+  both faces.
+  A stamp that still cannot be ranked reads `stale`, never `online`: the unrankable branch is
   the guard, not the bug.
 - the number that tells the two units apart is **`1e11`**: `1e11` epoch-seconds is the year 5138, and a
   current millisecond stamp is ~1.8e12, so a stamp at or above `1e11` cannot be a seconds clock and is

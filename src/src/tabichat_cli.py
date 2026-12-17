@@ -1438,10 +1438,14 @@ def cmd_names():
         age = peer_age(ONLINE.get(nick), time.time())
         mark = "*" if st == "online" else "?" if st == "stale" else "-"
         rows.append(f"{mark} {BLUE}{nick}{RESET} {st} {age}")
-    note(
-        f"{ts()} {len(rows) + 1} in {TOPIC}: {BLUE}{SELF}{RESET} online, "
-        + (", ".join(rows) if rows else "no other peer reported")
-    )
+    # One row per name (iid 36). This board is read while staffing lanes, and the comma-joined form
+    # wrapped mid-row, so which state belonged to which nick had to be unpicked by eye. The header
+    # keeps the count and this seat; each peer then gets its own line, indented under it.
+    note(f"{ts()} {len(rows) + 1} in {TOPIC}: {BLUE}{SELF}{RESET} online")
+    for row in rows:
+        note(f"{ts()}   {row}")
+    if not rows:
+        note(f"{ts()}   no other peer reported")
     # This is a board of BEATS. The empty case used to read as an empty room, and a
     # coordinator acted on it, so the surface now says what it measured every time it answers.
     note(f"{ts()}   {PEERS_INSTRUMENT}")

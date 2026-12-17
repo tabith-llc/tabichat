@@ -104,8 +104,14 @@ EPOCH_S = 1_780_000_000.0
 EPOCH_MS = ms(EPOCH_S)
 
 check("an ms beat reads online against a seconds clock", peer_state(("online", ms(EPOCH_S + 5)), EPOCH_S), "online")
-check("and its row says which unit it arrived in",
-      peer_age(("online", ms(EPOCH_S + 5)), EPOCH_S), "ahead 5s [ms stamp, read as ms]")
+# iid 36 changed this cell's EXPECTED VALUE, not its subject: the row still reports the skew of an
+# ms-stamped beat, it just no longer carries the per-row unit note. Every row on this face is
+# converted (the presence contract stamps ms), so the note was a constant, not information. The seat's
+# own peers face keeps its note, where a seconds stamp really is the exception — asserted below.
+check("an ms beat's row states the skew, in plain seconds",
+      peer_age(("online", ms(EPOCH_S + 5)), EPOCH_S), "ahead 5s")
+check("iid 36 NEGATIVE: and that row carries no bracketed unit note",
+      "[" in peer_age(("online", ms(EPOCH_S + 5)), EPOCH_S), False)
 check("a native seconds row still prints no unit note", peer_age(("online", NOW - 30), NOW), "30s")
 check("a seconds stamp outranks an older ms record",
       peer_record_wins(("online", ms(EPOCH_S + 100)), ("online", EPOCH_S + 200)), True)
@@ -134,7 +140,14 @@ check("GUARD KEPT — a seconds stamp far ahead is still stale", peer_state(("on
 check("GUARD KEPT — the same moment arriving in ms is stale too",
       peer_state(("online", ms(EPOCH_S + 10_000)), EPOCH_S), "stale")
 check("GUARD KEPT — and its row prints the skew, never a clamped zero",
-      peer_age(("online", ms(EPOCH_S + 600)), EPOCH_S), "ahead 600s [ms stamp, read as ms]")
+      peer_age(("online", ms(EPOCH_S + 600)), EPOCH_S), "ahead 600s")
+# The LABEL moved (iid 36); the ARITHMETIC did not, and these three cells are why that is a fact and
+# not a claim. A stamp that cannot be ranked still prints no age, and the conversion still happens.
+check("iid 36 NEGATIVE: an unstamped row still refuses an invented age",
+      peer_age(("online", 0), EPOCH_S), "no stamp")
+check("iid 36 NEGATIVE: no record still says no record", peer_age(None, EPOCH_S), "no record")
+check("iid 36: a native seconds row is byte-identical to before the label moved",
+      peer_age(("online", EPOCH_S - 42), EPOCH_S), "42s")
 check("norm_ts leaves a seconds stamp alone", norm_ts(EPOCH_S), EPOCH_S)
 check("and reads a ms stamp down, to the second", norm_ts(EPOCH_MS), EPOCH_S)
 check("PAIRED — it leaves the toy clock of this file's other cells alone", norm_ts(NOW + 30), NOW + 30)

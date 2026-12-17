@@ -730,6 +730,48 @@ tb.ack_id("dust-2-bbbbbb", "wren")
 check("NEGATIVE: with no control topic, it publishes nothing new (still 1 call)", len(tb.CLIENT.calls), 1)
 tb.CLIENT, tb.CTL, tb.SELF = SAVED_ACK
 
+# ─── iid 36 — the /names board: one row per name, and no per-row unit noise ──────────────────────
+# The owner's two words, tested on the surface he reads rather than on the helper alone: the board is
+# read while staffing lanes, so the comma-joined wrap-mid-row form buried which state belonged to
+# which nick, and the " [ms stamp, read as ms]" suffix had become a constant on every row.
+SAVED_NAMES = (tb.ROOM, tb.TOPIC, tb.SELF, dict(tb.ONLINE), list(tb.ENTRIES))
+tb.ROOM, tb.TOPIC, tb.SELF = FakeClient(), "tabith", "chat/tabith"
+tb.ONLINE.clear()
+tb.ENTRIES.clear()
+_now = time.time()
+tb.ONLINE.update({
+    "flash1": ("online", _now * 1000 - 42_000),      # an ms beat, 42s old
+    "flash2": ("online", _now - 7),                  # a native seconds beat
+    "clerk": ("offline", _now * 1000 - 500_000),     # an ms beat, gone
+    "ultra": ("online", 0),                          # no usable stamp
+})
+tb.cmd_names()
+board = [visible(e) for e in tb.ENTRIES]
+# A row is the mark, the nick and its state after this seat's clock stamp — matched, not assumed.
+ROW_RE = re.compile(r"^\S+\s+([*?-]) (\S+) (\S+) (.+)$")
+rows = [e for e in board if ROW_RE.match(e)]
+check("iid 36: one line per peer — four peers, four rows", len(rows), 4)
+check("iid 36: every nick appears exactly once across the rows, never two on one line",
+      sorted(ROW_RE.match(e).group(2) for e in rows), ["clerk", "flash1", "flash2", "ultra"])
+check("iid 36 NEGATIVE: no row carries the per-row unit note any more",
+      any("ms stamp, read as ms" in e for e in board), False)
+check("iid 36: the ms beat's row is plain seconds, same as a native one",
+      [ROW_RE.match(e).group(4) for e in rows if ROW_RE.match(e).group(2) == "flash1"], ["42s"])
+check("iid 36 PAIRED NEGATIVE: a stamp that cannot be ranked still prints no age",
+      [ROW_RE.match(e).group(4) for e in rows if ROW_RE.match(e).group(2) == "ultra"], ["no stamp"])
+check("iid 36: the instrument footer still appears exactly once, after the rows",
+      sum(1 for e in board if "a beat is not a process check" in e), 1)
+tb.ONLINE.clear()
+tb.ENTRIES.clear()
+tb.cmd_names()
+empty = [visible(e) for e in tb.ENTRIES]
+check("iid 36 PAIRED NEGATIVE: zero peers still prints the subscription-face sentence",
+      any("not a statement that the room is empty" in e for e in empty), True)
+check("...and still says no other peer reported rather than showing an empty board",
+      any("no other peer reported" in e for e in empty), True)
+tb.ROOM, tb.TOPIC, tb.SELF, tb.ONLINE, tb.ENTRIES = (
+    SAVED_NAMES[0], SAVED_NAMES[1], SAVED_NAMES[2], SAVED_NAMES[3], SAVED_NAMES[4])
+
 print()
 if failed:
     print(f"{failed} check(s) FAILED")
