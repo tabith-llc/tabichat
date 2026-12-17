@@ -105,13 +105,17 @@ The version lives in `src/extensions/tabichat/package.json` (`"version":
   is
   never published to a registry, so a tabichat release is a **git tag plus a
   clone-and-run install** (`INSTALL.md`), not `npm install tabichat`.
-- **Nothing at runtime prints that version.** `/mqtt-status` reports
-  `flag nick room url connected`, the presence record carries `nick status ts`,
-  the startup line names the nick and room, and `pi --version` reports pi, not
-  this extension. The deploy tool gates on file **existence**, not on a version.
-  So the tag tells you what a *checkout* is; it does not yet tell you what a
-  *running seat* is executing. Closing that is a code change, and this release
-  does not make it.
+- **A running seat says which version it is.** At startup the extension prints
+  `[tabichat] v0.1.5 loaded — /tabichat-version to check anytime`, and
+  `/tabichat-version` repeats it on demand. The number is read from the
+  `package.json` beside the extension at load, and the deploy carries that file,
+  so an installed box reports what it ships. If the read ever cannot happen — no
+  file, no readable file, bad JSON, no version field — the seat says
+  `version unavailable` and names which of those it is, rather than showing a
+  placeholder that looks like a number. One honest limit remains: the report
+  names what the seat's own `package.json` declares, so a hand-edited copy can
+  drift from the git tag — the tag tells you what a *checkout* is, the banner
+  tells you what a *running seat* reads.
 
 **[CHANGELOG.md](CHANGELOG.md)** is where releases are recorded as they are
  cut. `0.1.0` is the first entry and it is `init` — that release is the whole
