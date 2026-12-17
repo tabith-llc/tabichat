@@ -755,8 +755,33 @@ check("query window keeps the recent, drops the stale", queryAcks(spread, { sinc
 check("query window to one minute keeps only the newest", queryAcks(spread, { sinceMin: 1, nowMs: nowT }).map((a) => a.id), ["s-new"]);
 check("query window with everything old answers empty", queryAcks(spread, { sinceMin: 1, nowMs: nowT + 60 * 60_000 }).length, 0);
 check("query limit is clamped to the cap", queryAcks(five, { limit: 99, cap: 3, nowMs: 1000 }).length, 3);
-check("receipt renders one line", renderAck(flat).endsWith(" ack] lane3 received lead-agent-17 (sent by lead-agent)"), true);
+// tabichat#22 DISCLOSED MOVE: this fixture's id "lead-agent-17" is TWO-field — the classifier
+// answers "unminted" for it, so the rendered line now carries the shared note between the id and
+// the sender clause. The expectation moved with the fix and is disclosed here, not absorbed: the
+// cell's purpose (one line, no newline) is unchanged, and the paired negatives below are what keep
+// the annotation from becoming a blanket.
+check("receipt renders one line", renderAck(flat).endsWith(" ack] lane3 received lead-agent-17 [no shipped minter builds this id; a lookup here answers nothing about a publish] (sent by lead-agent)"), true);
 check("receipt line has no newline", renderAck(flat).includes("\n"), false);
+
+// tabichat#22 PAIRED NEGATIVES, both ways: annotating everything would destroy the distinction the
+// row asks for, so a genuine msgid must print EXACTLY as before, and an absent id gains nothing.
+const ackMsgId = A("lane3-1-abc123", "lane3", "lead-agent", 1000);
+check("#22 NEGATIVE: a msgid-shaped receipt id prints bare — no word added, exactly the pre-fix bytes",
+  renderAck(ackMsgId).endsWith(" ack] lane3 received lane3-1-abc123 (sent by lead-agent)"), true);
+check("#22 NEGATIVE: and that bare face carries no namespace marker of any kind",
+  / \[(no|admin)/.test(renderAck(ackMsgId)), false);
+const ackAdmin = A("wren-admin-mnopqr-def456", "lane3", "lead-agent", 1000);
+check("#22 the admin namespace names ITSELF, distinct from the unminted sentence",
+  renderAck(ackAdmin).includes(" [admin-channel namespace, not a room publish]"), true);
+const ackNoId = A("", "lane3", "lead-agent", 1000);
+check("#22 NEGATIVE: an ABSENT id gains no note — silence in that namespace is its own answer",
+  / \[(no|admin)/.test(renderAck(ackNoId)), false);
+// The construction guarantee of the OTHER printer, pinned so a future widening is a disclosed act:
+// outbox rows can only come from the session's own publish tail (index.ts roomSendTail ->
+// journalAppend("out", …)), whose ids this session mints — so outboxView stays bare even for a
+// foreign input, and if that ever changes, this cell reddens instead of shipping quietly.
+check("#22 outboxView prints a foreign-shape id bare BY CONSTRUCTION (single self-minted writer) — the note rides only where wire ids can arrive",
+  outboxView([{ id: "ultra-1762147481813", ts: 1_000_000, text: "synthetic row" }], 1)[0].includes("no shipped minter"), false);
 
 // --- duplicate room lines: a message that arrives more than once must render once, in a
 // lane and in a tap.

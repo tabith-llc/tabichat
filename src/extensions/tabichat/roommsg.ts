@@ -1153,9 +1153,18 @@ export const recordAck = (log: readonly Ack[], a: Ack, cap = 50): Ack[] => {
   return kept.length > cap ? kept.slice(kept.length - cap) : kept;
 };
 
-/** One rendered receipt line. */
+/** One rendered receipt line.
+ *
+ * tabichat#22: unlike the chat_post result echo — whose id this session MINTS moments earlier, so it
+ * is msgid-shaped by construction — the id in a receipt ARRIVED ON THE WIRE from another client and
+ * can carry a shape no shipped minter builds. The shared note rides with it; both silences hold:
+ * a msgid-shaped id prints exactly as before, and an absent id gains nothing (the two-silence rule
+ * beside idNamespaceNote). outboxView deliberately stays bare: its only "out" writer is the
+ * session's own publish tail (index.ts roomSendTail -> journalAppend), so a foreign id cannot reach
+ * that printer under shipped code — see the documenting cell in tools/test_roommsg.ts.
+ */
 export const renderAck = (a: Ack): string =>
-  `[${tsLabel(a.ts)} ack] ${a.by} received ${a.id} (sent by ${a.to})`;
+  `[${tsLabel(a.ts)} ack] ${a.by} received ${a.id}${idNamespaceNote(a.id)} (sent by ${a.to})`;
 
 export interface AckQuery {
   /** message id to look up, or `<message id>|<lane>` for one lane's receipt */

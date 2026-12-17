@@ -77,7 +77,7 @@ import {
   resolveResumeDir,
   type ResumeFileStat,
 } from "./ctxwarn.ts";
-import { controlTopic, sanitizeAckId } from "./roommsg.ts";
+import { controlTopic, idNamespaceNote, sanitizeAckId } from "./roommsg.ts";
 // The handoff audit is the one place this module has to look at the disk: the bar decides whether a
 // REAL sheet describes the leg about to be lost, and a sheet is bytes on a filesystem. Every call is
 // guarded and no path here may refuse on an instrument fault — see `auditHandoff`.
@@ -567,11 +567,16 @@ export const SUPERSEDED_MARK = "[tabichat][ctl] SUPERSEDED";
 /**
  * The label a superseded control line carries into the lane. It names the order that beat it, with
  * its stamp, so the lane can cite WHY it is not acting — and it never deletes the original text.
+ *
+ * tabichat#22: `by.id` ARRIVED ON THE WIRE (the ctl ledger records what another client sent), so it
+ * can carry a shape no shipped minter builds, and the SAME note builder renderAck uses rides with it —
+ * one naming scheme for received ids, no flag of its own. Both silences hold for free: an empty id
+ * still prints `none` with nothing appended, and a msgid-shaped id prints exactly as before.
  */
 export const supersededHeader = (ch: CtlChannel, by: CtlEntry): string =>
   `${SUPERSEDED_MARK} control line on channel "${ch}" — do not act on it: this seat already ` +
   `obeyed ${by.held ? "a HOLD" : "a LIFT"} from ${by.nick} at ${new Date(by.ts).toISOString()} ` +
-  `(id ${by.id || "none"}), which is newer than this line. Order it after that one, or say why not.`;
+  `(id ${by.id || "none"}${idNamespaceNote(by.id)}), which is newer than this line. Order it after that one, or say why not.`;
 
 /**
  * THE REPLAY HALF (row AC3): a held/queued control line that is drained after this seat has already
