@@ -57,6 +57,7 @@ import {
   // iid 17 — the payload and leg audit, and the note the wake line adds
   auditHandoff,
   handoffDirs,
+  handoffDirResolution,
   wakeLegNote,
   WAKE_DELIVER_AS,
   AUTO_RENEW_ENV,
@@ -2194,6 +2195,67 @@ check("the byte floor still bites INSIDE the audit — nothing was weakened to r
   auditHandoff({ nick: "lane3", dirs: [A9], leg: "959", minBytes: 5000 }).ok, false);
 check("handoffDirs takes the declared durable dir, and only it", handoffDirs({ MQTT_CTX_RESUME_DIR: A9 }), [A9]);
 check("...and with nothing declared it names the scratch fallback ONCE, never twice", handoffDirs({}), ["/tmp/tabichat"]);
+
+// tabichat#32 AC3 — the directory-side discard, closed at its source: the resolver's refusal travels
+// with the dirs instead of being dropped inside handoffDirs, so an unconfigured box and a broken one
+// stop arriving identically downstream. Every env here names a site path explicitly: a cell that
+// inherits the host's real site file would not be able to return the opposite answer.
+{
+  const R32 = join(tmpdir(), `32-res-${process.pid}`);
+  const NO_SITE = join(R32, "no-site.json");
+  mkdirSync(R32, { recursive: true });
+  const okRes = handoffDirResolution({ MQTT_CTX_RESUME_DIR: A9, TABICHAT_CONFIG: NO_SITE });
+  check("tabichat#32: a declared durable dir resolves to itself and carries NO refusal",
+    [okRes.dirs, okRes.refusal], [[A9], undefined]);
+  const bare = handoffDirResolution({ TABICHAT_CONFIG: NO_SITE });
+  check("tabichat#32: an unconfigured box refuses WITH its own sentence, naming the knob and the scratch consequence",
+    [bare.dirs, String(bare.refusal).includes("no durable RESUME directory configured"),
+     String(bare.refusal).includes("MQTT_CTX_RESUME_DIR"), String(bare.refusal).includes("tmpfs")],
+    [["/tmp/tabichat"], true, true, true]);
+  const badSite = join(R32, "bad-site.json");
+  writeFileSync(badSite, JSON.stringify({ resumeDir: ["not", "a", "string"] }));
+  const broken = handoffDirResolution({ TABICHAT_CONFIG: badSite });
+  check("tabichat#32: a BROKEN slot refuses as a type fault — distinct from unconfigured, which is the collapse the ticket named",
+    [String(broken.refusal).includes("not a path string"),
+     String(broken.refusal).includes("no durable RESUME directory configured")],
+    [true, false]);
+  check("tabichat#32 NEGATIVE: the shipped list face is byte-stable over all three shapes — handoffDirs did not move",
+    [handoffDirs({ MQTT_CTX_RESUME_DIR: A9, TABICHAT_CONFIG: NO_SITE }),
+     handoffDirs({ TABICHAT_CONFIG: NO_SITE }),
+     handoffDirs({ TABICHAT_CONFIG: badSite })],
+    [okRes.dirs, bare.dirs, broken.dirs]);
+  // The carrier on the audit result, and the door that speaks it.
+  const auditNoDirs = auditHandoff({ nick: "lane32carrier", env: { TABICHAT_CONFIG: NO_SITE } });
+  check("tabichat#32: an audit whose caller named no dirs CARRIES the resolver's refusal",
+    String(auditNoDirs.dirRefusal).includes("no durable RESUME directory configured"), true);
+  check("tabichat#32 NEGATIVE: an audit whose caller named the dirs carries NO refusal — resolution never ran",
+    auditHandoff({ nick: "lane32carrier", env: { TABICHAT_CONFIG: NO_SITE }, dirs: [R32] }).dirRefusal, undefined);
+  check("tabichat#32 NEGATIVE: a configured durable dir carries no refusal either",
+    auditHandoff({ nick: "lane32carrier", env: { MQTT_CTX_RESUME_DIR: A9, TABICHAT_CONFIG: NO_SITE } }).dirRefusal,
+    undefined);
+  const AR32 = { armed: true, percent: 90, floorPct: 75, renewedThisBoot: false };
+  // The door only SPEAKS an audit verdict when the audit RAN: no sheet at all is `audited: false`
+  // by design (a bar may not refuse on an instrument fault), so the positive face needs a sheet
+  // that exists in the searched dir and FAILS — a sub-floor stub in the scratch fallback itself.
+  const STUB32 = join("/tmp/tabichat", "RESUME-lane32door-032stub.md");
+  const STUB32_A9 = join(A9, "RESUME-lane32door-032stub.md");
+  writeFileSync(STUB32, "stub — under the bar on purpose\n");
+  writeFileSync(STUB32_A9, "stub — under the bar on purpose\n");
+  try {
+    const doorNoDirs = autoRenewVerdict({ ...AR32, resumeWritten: true, nick: "lane32door", env: { TABICHAT_CONFIG: NO_SITE } });
+    check("tabichat#32: the SELF-RENEW door, with no dirs named, says the resolver's refusal beside the sheet verdict",
+      [doorNoDirs.ok, String(doorNoDirs.reason).includes("refused by its own resolver"),
+       String(doorNoDirs.reason).includes("no durable RESUME directory configured")],
+      [false, true, true]);
+    const doorCfg = autoRenewVerdict({ ...AR32, resumeWritten: true, nick: "lane32door", env: { MQTT_CTX_RESUME_DIR: A9, TABICHAT_CONFIG: NO_SITE } });
+    check("tabichat#32 NEGATIVE: the SAME failing sheet in a CONFIGURED durable dir refuses the audit but carries NO resolver clause — resolution ran clean",
+      [doorCfg.ok, String(doorCfg.reason).includes("refused by its own resolver")], [false, false]);
+  } finally {
+    rmSync(STUB32, { force: true });
+    rmSync(STUB32_A9, { force: true });
+  }
+  rmSync(R32, { recursive: true, force: true });
+}
 
 const R9 = { LANE_ADMIN_RENEW: "yes", LANE_ADMIN_COMPACT: "1", LANE_ADMIN_SHUTDOWN: "on" };
 const renewStale = adminVerdict({
