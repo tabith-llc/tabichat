@@ -189,6 +189,12 @@ esac
 #   test_exit_class.ts       — the rule that a gate reports through its exit code, not process.exit
 #   test_lead_model.ts       — the lead-model extension's register contract
 GATES+=(test_400_meta_capture.ts test_exit_class.ts test_lead_model.ts)
+# tabichat#40: the seat task state's rules join the stage — the pure logic of working/waiting/idle/blocked
+# (closed set, topic grammar pair, shared ranking/aging, the stale-never-last-state acceptance, and the
+# byte-identical additivity face), each with its paired negative. The WIRE half (broker retention, cold
+# script, two readers in the same second) is physical and lives in the leg report, never here: a GATES
+# member needs no broker, and this one must not grow one.
+GATES+=(test_seat_state.ts)
 # the realm gate joins the same stage, appended rather than folded into the literal above —
 # test_deploy_closure.ts reads that line by exact text and prints how many names it finds there, and a
 # registration that re-aims a pinned line is the mistake a prior leg booked once already. This one is the

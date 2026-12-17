@@ -64,3 +64,50 @@
   address still reaches everyone. Messages from your own nick are ignored (echo
   prevention)
 
+
+## Seat task state (tabichat#40)
+
+A seat says what it is DOING, beside whether it is alive. The liveness word answers "is this seat
+reachable"; the task state answers "what may I do with it next". Both travel together on the peers
+board, and both age the same way.
+
+The set is closed — four names, and the absence form:
+
+| value | what the reader may do next |
+|---|---|
+| `working` | The seat is running now. A line addressed to it queues behind its whole run; a lane-changing addendum may ride `steer: true` if you are an honoured nick. |
+| `waiting` | The seat has stopped for an input. The record's `detail` names the seat it needs — answer that seat, and the wait ends. |
+| `idle` | The seat's turn ended. It hears but owes nothing until the next dispatch; staffing it is safe. |
+| `blocked` | The seat stopped and reported. The `detail` names the blocker — resolve the blocker before dispatching more work. |
+| (none declared) | Renders `state=none`. Read it as NO CLAIM, never as idle: the seat may be old, or simply never published. |
+
+Wire contract: one RETAINED record per seat on the seat's own sender level of the control family,
+`chat/<room>/_ctl/<nick>/state`, payload `{"kind":"state","nick":"...","state":"...", "detail?": "...",
+"detailUnheard?": true, "ts": 0}` with `ts` epoch milliseconds like every other stamp here. Authorship
+is the TOPIC LEAF — the same rule the delivery-receipt board follows — so a payload naming another
+seat on someone else's leaf is refused loudly and recorded nowhere. Ranking and aging are the presence
+beat's own machinery (`peerRecordWins`, `peerState`), reused not copied: a record that stops arriving
+reads `stale`, and a seat whose PRESENCE is not online shows `state=stale` even over a fresh record —
+a broker connection dropped mid-task never displays the last state it left behind.
+
+Who sets it: automatically, at boundaries the extension already knows — turn start publishes
+`working`, settle publishes `idle`, a post addressed to exactly one other seat publishes `waiting`
+naming that seat, and a post opening with the fleet's stop word publishes `blocked` naming the rest
+of its first line. One line corrects any of them by hand: `/state working`, `/state waiting <seat>`,
+`/state blocked <blocker>`. An unnamed `waiting` or `blocked` is refused, because a state with no
+name would hold silently; a `waiting` naming a seat this reader has heard no beat from is PUBLISHED
+but labelled (`detailUnheard`, rendered ", no beat heard") — labelled, never held silently.
+
+Where it is read: `chat_read scope=peers` and `/peers` carry a `state=` column beside the liveness
+word, and `src/tools/seat-state.mjs` prints one line per seat (nick, liveness, age, state with its
+waiting-on/blocked detail) from ANY machine that can reach the broker — no pi session, no room client
+loaded. The script ranks and ages with the same functions the board renders with, so the two readers
+agree by construction.
+
+On OSC 7501 (the status vocabulary herdr publishes): this row borrows the VOCABULARY only — the four
+words above are chosen because each tells an operator what to do next, which is the useful half of
+that design. Two claims stay unmade on purpose: the escape SEQUENCE grammar is not verified against
+the registered OSC record, so no sequence appears in our docs or code; and an OSC escape is
+terminal-local — it never reaches a broker, cannot carry a room message, and is not a wire protocol.
+An OSC reader, if ever built, is inbound sugar for one machine's pane; the room's transport stays MQTT
+and this contract stays the machine-readable one.

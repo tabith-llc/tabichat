@@ -334,7 +334,15 @@ says("S3 agent_start opens the turn's budget", INDEX_SRC, "publishedThisTurn = 0
   check("C5a an unaddressed line is buffered, not handed to the lane", m.sends.length, 0);
   const r = await m.turn("none");
   check("C5b and no notice is owed for a turn nobody asked for", r.notices, 0);
-  check("C5c CONTROL the mount published nothing on its own", m.client.publishes.length, before);
+  // #40 moved this census honestly: the mount now auto-publishes its retained TASK-STATE record at turn
+  // boundaries — control-family traffic, never room traffic. Room silence stays the asserted guarantee,
+  // and every publish the window holds must be a state record or nothing at all, so an unexpected
+  // publish still reddens instead of hiding behind the new legitimate one.
+  const win = m.client.publishes.slice(before);
+  check("C5c CONTROL the mount published nothing to the ROOM on its own (#40 scoped)",
+    win.filter((p) => isRoomSend(p.topic)).length, 0);
+  check("C5c#40 and everything the window holds is a task-state record — nothing else appeared",
+    win.every((p) => p.topic.endsWith("/state")), true);
 }
 
 // ─── cell 6 — THE SECOND ARM (C-1): the same shapes with the sender-topic env set ──────
