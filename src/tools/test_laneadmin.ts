@@ -2276,6 +2276,50 @@ check("the self-renew door honours a current sheet", autoRenewVerdict({ armed: t
 check("...and refuses the stale one, same bar as the remote gate", autoRenewVerdict({ armed: true, percent: 90, floorPct: 75, renewedThisBoot: false, resumeWritten: true, nick: "lane6", env: { MQTT_LEG: "959" }, dirs: [A9] }).ok, false);
 check("NEGATIVE: with no nick named it does not go looking — a gate that read the developer's home dir would be green here and wrong there",
   autoRenewVerdict({ armed: true, percent: 90, floorPct: 75, renewedThisBoot: false, resumeWritten: true }).ok, true);
+// tabichat#53 — the floor-crossing door in ITS OWN THREE DIRECTIONS, over real fixture dirs and the
+// real scan predicates the runner closure calls: FIRES with a fresh complete sheet at the seat's own
+// declared floor (the dogfood shape, MQTT_CTX_FORCE=10), STAYS QUIET when none sits there, and
+// HELDS-with-a-reason when a sheet exists but answers too few blocks. The window this row measured
+// did not reproduce at the current face; these cells pin what the reproduction instruments measured,
+// so a future change reddens instead of shipping quietly.
+const A53 = mkdtempSync(join(tmpdir(), `auto-renew-53-${process.pid}-`));
+mkdirSync(join(A53, "with-sheet"), { recursive: true });
+mkdirSync(join(A53, "empty-dir"), { recursive: true });
+mkdirSync(join(A53, "thin-sheet"), { recursive: true });
+const SHEET53 = `leg 53 — the floor crossing\nleg 53 — review the advisory surface\n  venue: work9/tabichat-53 (my clone)\n  task and the spec path: wave78-specs-20261207/wren-three-idle-builders-spec P3\n  branch tip 357d200, nothing uncommitted or unpushed\n  mid-flight right now: the cell run, then the report\n  next steps: faces done, push both refs\n  report path: wave78-specs-20261207/flash3-report-53-auto-renew-floor.md\n  HOLD flags — no merge, no tag, no deploy\n`;
+writeFileSync(join(A53, "with-sheet", "RESUME-lane3-abc123.md"), SHEET53);
+writeFileSync(join(A53, "thin-sheet", "RESUME-lane3-def456.md"),
+  "leg 53 — a thin sheet that answers almost nothing\n  venue: work9/tabichat-53\n  task and the spec path: the P3 review\n" + "padding bytes so the byte bar is not what refuses this one — the payload floor is.\n".repeat(6));
+const boot53 = Date.now() - 120_000;
+const scan53 = (dir: string): ReturnType<typeof pickResumeHandoff> => {
+  const files: ResumeFileStat[] = [];
+  for (const n of readdirSync(dir)) {
+    const full = join(dir, n);
+    const st = statSync(full);
+    if (st.isFile()) files.push({ name: n, bytes: st.size, mtimeMs: st.mtimeMs });
+  }
+  return pickResumeHandoff(files, "lane3", boot53, RESUME_MIN_BYTES);
+};
+const DOOR53 = (resumeWritten: boolean, refusal: { name: string; reason: string } | null, dirs: readonly string[]) =>
+  autoRenewVerdict({ armed: true, percent: 10, floorPct: 10, renewedThisBoot: false, resumeWritten, resumeRefusal: refusal, nick: "lane3", env: {}, dirs });
+const scanFull = scan53(join(A53, "with-sheet"));
+check("#53 FIRES: a fresh COMPLETE sheet at the seat's own declared floor (10%) opens the door — scan admits it by name",
+  [scanFull.ok, scanFull.picked], [true, "RESUME-lane3-abc123.md"]);
+check("#53 and the door says ok on exactly that scan — fire direction planted, not argued",
+  DOOR53(scanFull.ok, null, [join(A53, "with-sheet")]).ok, true);
+const scanEmpty = scan53(join(A53, "empty-dir"));
+check("#53 QUIET: no sheet for this seat means the scan admits nothing and the door stays held",
+  scanEmpty.ok, false);
+check("#53 …and the held sentence is the NO-FILE one, not a refusal — absence is its own answer",
+  [DOOR53(false, null, [join(A53, "empty-dir")]).reason.includes("no RESUME file for this seat"),
+   DOOR53(false, null, [join(A53, "empty-dir")]).reason.includes("REFUSED")],
+  [true, false]);
+const scanThin = scan53(join(A53, "thin-sheet"));
+const thinVerdict = DOOR53(scanThin.ok, null, [join(A53, "thin-sheet")]);
+check("#53 HELD-with-reason: a sheet over the byte bar but answering too few blocks passes the scan and is refused BY THE AUDIT, naming the missing blocks",
+  [scanThin.ok, thinVerdict.ok, (thinVerdict.reason ?? "").includes("blocks a handoff must state")],
+  [true, false, true]);
+rmSync(A53, { recursive: true, force: true });
 check("wakeLegNote prints the leg the pointed-at sheet names, to the seat that has to judge it",
   wakeLegNote(join(A9, "RESUME-lane3-0554ee.md"), {}).includes("It names leg 959"), true);
 check("...and it says plainly when that is READ rather than CHECKED", wakeLegNote(join(A9, "RESUME-lane6-0554ee.md"), {}).includes("READ, not checked"), true);
