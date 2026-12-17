@@ -35,7 +35,7 @@ There are exactly two MQTT ports in this product's life, and they are alternativ
 
 | port | protocol | status | required? |
 |---|---|---|---|
-| **1883** | plain MQTT, no encryption, no client identity | the stock mosquitto default listener (`INSTALL.md` §1: `systemctl enable --now mosquitto # default listener: port 1883`). Measured on this leg: a stock `eclipse-mosquitto:2` container with no configuration accepts an anonymous publish and an anonymous subscribe on 1883 with no credentials of any kind (verbatim outputs in the Reproduction section, probe E). This is why `INSTALL.md` calls an anonymous listener "a known defect class, not an option", and why the hardened artifact deletes it rather than narrowing it: the deletion is booked in `docs/broker/tabichat.conf` itself: "do not make 1883 localhost-only. permanently." | No — it is the thing being deleted. Required only while you still run a stock install and have not applied `docs/broker/`. |
+| **1883** | plain MQTT, no encryption, no client identity | the stock mosquitto default listener (`INSTALL.md` §1: `systemctl enable --now mosquitto # default listener: port 1883`). Measured on the loopback fixture: a stock `eclipse-mosquitto:2` container with no configuration accepts an anonymous publish and an anonymous subscribe on 1883 with no credentials of any kind (verbatim outputs in the Reproduction section, probe E). This is why `INSTALL.md` calls an anonymous listener "a known defect class, not an option", and why the hardened artifact deletes it rather than narrowing it: the deletion is booked in `docs/broker/tabichat.conf` itself — phase 1 is fixed first, then 1883 is deleted for good. | No — it is the thing being deleted. Required only while you still run a stock install and have not applied `docs/broker/`. |
 | **8883** | MQTT over TLS with mutual certificates (mTLS) | the hardened listener: `listener 8883 0.0.0.0` + `require_certificate true` + `use_subject_as_username true` + `acl_file` in `docs/broker/tabichat.conf` (the shipped artifact — applying it is the operator's act, per `docs/broker/README.md`'s boundary). | Yes for any deployment that wants the privacy claim to hold. An operator choosing between them needs the consequence: 1883 lets any host that can reach the port join anonymously and post as any nick it types; 8883 admits only peers presenting a certificate signed by your tabichat CA, and identifies each by its certificate. |
 
 **The control and ack topic surface is not a different port.** Receipts, lane-admin outcomes,
@@ -111,8 +111,8 @@ A firewall document that lists only what is allowed teaches nobody to check what
 doors refuse, and each refusal has a distinct observable:
 
 1. **No client certificate → refused at the TLS handshake.** With `require_certificate true`, a peer
-   that completes no certificate cannot establish the session at all. Observed on this leg
-   (probe A2): a correct-CA TLS connect with no client certificate answers `Error: The connection
+   that completes no certificate cannot establish the session at all. Observed on the loopback
+   fixture (probe A2): a correct-CA TLS connect with no client certificate answers `Error: The connection
    was lost`, rc 7 — the broker hangs up mid-handshake. Note the artifact's own warning
    (`docs/broker/tabichat.conf`): the gate that holds this door is `use_subject_as_username true`,
    not the `listener_allow_anonymous` flag beside it — removing the username line is what admits a
@@ -123,7 +123,8 @@ doors refuse, and each refusal has a distinct observable:
    Under the phase-2 ACL (`docs/broker/acl.conf`, generated per nick by
    `docs/broker/mint-tabichat-pki.sh`), a lane writing another nick's leaf
    (`chat/<room>/msg/<other-nick>`) gets `rc 0` from the publisher and **nothing happens**: MQTT
-   QoS 0 drops carry no error, no socket close, no broker-log denial (measured on this leg, probe D:
+   QoS 0 drops carry no error, no socket close, no broker-log denial (measured on the loopback
+   fixture, probe D:
    publisher rc 0, observer timed out — and the same connection publishing its OWN leaf delivered,
    probe C, so this is not a broker that refuses everything). Detection lives client-side: the ack
    watch in `src/extensions/tabichat/roommsg.ts` treats a control publish that never echoes back as
@@ -142,8 +143,8 @@ the old disagreement and landed closed.
 
 ## Reproduction — the working calls behind the measured rows
 
-All probes ran finite, on a loopback fixture this page's author owned and destroyed afterward
-(`TABICHAT_FIXTURE_OWNER=flash3-b1 sh src/tools/broker-fixture.sh up phase2` … `down`, rc 0; no
+All probes ran finite, on a loopback fixture owned and destroyed after the measurement
+(`TABICHAT_FIXTURE_OWNER=probe-run sh src/tools/broker-fixture.sh up phase2` … `down`, rc 0; no
 container or directory left — re-derive with `docker ps` and `ls /tmp/tabichat-fixture-*`). Room
 and nicks there are the fixture's (`fixture`, `seat-a`, `seat-b`); the mechanisms are the shipped
 artifact's, byte-substituted only in paths and room name by the fixture script itself. Re-run any
@@ -164,7 +165,7 @@ docker exec $N mosquitto_pub -h 127.0.0.1 -p 8883 -t 'chat/fixture/probe' -m hi
 # E — stock default listener:
 docker run -d --rm -p 127.0.0.1:<free>:1883 eclipse-mosquitto:2
 docker exec <name> mosquitto_pub -h 127.0.0.1 -p 1883 -t test/probe -m stock-open  # accepted
-TABICHAT_FIXTURE_OWNER=flash3-b1 sh src/tools/broker-fixture.sh down
+TABICHAT_FIXTURE_OWNER=probe-run sh src/tools/broker-fixture.sh down
 ```
 
 Sources read for the unmeasured rows: `INSTALL.md` §1–§5 (stock 1883 default, install egress, no
@@ -173,8 +174,8 @@ ruling), `docs/broker/acl.conf` and the generated per-nick shape (refusal door 3
 `docs/tls-operations.md` (cutover order), `docs/broker/README.md` (the artifact boundary: nothing
 in `docs/broker/` is applied by a lane).
 
-Not verified on this page, stated as such: no live production broker was probed — this leg had no
-deployed host, and probing one would be a deploy-adjacent act outside a documentation leg. Every
+Not verified on this page, stated as such: no live production broker was probed — this page
+describes none, and probing one would be a deploy-adjacent act outside a documentation pass. Every
 measured row above comes from the shipped artifact bytes running on a loopback fixture; every
 documented row cites the shipped file it was read from. Version figures (`mosquitto 2.x`) are quoted
 from `INSTALL.md`/`docs/broker/tabichat.conf` as written there, not re-measured tonight; the

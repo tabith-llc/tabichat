@@ -1,6 +1,6 @@
 # TLS in production — what actually has to happen, in what order
 
-Written after the first fleet-wide TLS cutover was rehearsed on a live box. The env-var
+Written after a full TLS cutover was rehearsed on a live deployment. The env-var
 reference lives in [`../README.md`](../README.md); this file is about **sequence and failure modes**,
 because every one of the traps below was hit for real and none of them produces a useful error
 message at the moment it happens.
@@ -60,7 +60,7 @@ without a pin is not degraded, it is **locked out**.
 
 **A seat cannot report its own transport.** The startup line is a `ui.notify` toast plus `console.error`,
 and neither enters the lane's context or any persisted record — so asking a lane "are you on TLS?" gets
-you a *reconstruction*, not evidence. Tracked as `features/persist-transport-decision-at-startup.md`.
+you a *reconstruction*, not evidence.
 
 Until that is fixed, verify from the shell:
 
@@ -216,7 +216,7 @@ The fixture in `docs/broker/` does not use these certificates and it does not us
 broker leaf and one client leaf per nick, into a directory `mktemp` creates, and `down` destroys the directory.
 The leaves come out at **two days** (`-c` is client days, `-s` is server days, read from the script's own usage
 line); the CA in the same directory is minted for ten years and goes in the same removal, which is why the whole
-tree is throwaway rather than merely short-lived. Nothing in it is the fleet CA, and nothing in it should ever
+tree is throwaway rather than merely short-lived. Nothing in it is your live CA, and nothing in it should ever
 be pointed at a room you care about: it exists so the refusals in §6 can be observed rather than asserted.
 
 Mint or re-mint directly, the way the fixture calls it (`add-nick` and `add-leaf` sign one more leaf against a

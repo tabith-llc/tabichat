@@ -2,18 +2,17 @@
 # mint-tabichat-pki.sh — mint the tabichat PKI: one CA, one broker leaf, one client leaf per nick,
 # and the per-nick broker ACL that goes with them.
 #
-# WHAT THIS IS AND WHAT IT IS NOT. It is the REVIEWED ARTIFACT that features/
-# tabichat-mqtt-broker-auth.md asks for as phase 1's key material. It WRITES FILES INTO A
+# WHAT THIS IS AND WHAT IT IS NOT. It is the REVIEWED ARTIFACT that phase 1 of the broker-auth
+# design asks for as its key material. It WRITES FILES INTO A
 # DIRECTORY YOU NAME. It never touches a broker, never edits /etc/mosquitto, never restarts
 # anything, and never contacts a live broker. Installing the output onto a broker host is the
 # OWNER'S act, not a lane's: what is released on a branch is the implementation, and the broker stays
 # untouched by any lane.
 #
-# WHY A DEDICATED CA, NOT THE VENYA CORE CA: a chat harness must not share trust material with
-# the product's CA-trust roots. That is the #536 (pinned-CA-only) / #541 (refuse loudly, no
-# rewrap) / #538 (split) boundary, and it is a rule this fleet has ruled too hard to let a
-# dev-harness key hang off the core CA. There is deliberately NO option here that points at the
-# core CA.
+# WHY A DEDICATED CA, NOT THE CORE PRODUCT CA: a chat harness must not share trust material with
+# the product's CA-trust roots. That is a pinned-CA-only / refuse-loudly-with-no-rewrap /
+# full-split boundary, held firmly enough that a dev-harness key cannot hang off the core CA.
+# There is deliberately NO option here that points at the core CA.
 #
 # WHY CERTIFICATES AND NOT A SHARED PASSWORD: with mTLS the launch sheet and tabichat-aliases.sh
 # carry PATHS. A password scheme puts a secret into the file that gets pasted around, and the
@@ -25,8 +24,8 @@
 #          The two `add` paths sign against the CA ALREADY in <outdir> and never create or re-issue
 #          one — that is how a nick joins a live PKI, and how a leaf is renewed when it expires.
 #          Options come BEFORE the subcommand.
-#   e.g.   sh mint-tabichat-pki.sh -o /root/tabichat-pki add-nick dust
-#          sh mint-tabichat-pki.sh -o /tmp/tabichat/pki -c 90 wren ultra clerk courier
+#   e.g.   sh mint-tabichat-pki.sh -o /root/tabichat-pki add-nick seat-a
+#          sh mint-tabichat-pki.sh -o /tmp/tabichat/pki -c 90 seat-a seat-b seat-c
 #
 # WHERE THE NICKS COME FROM, and which wins. With no nicks on the command line the list is read from
 # the SITE's roster — `roster.txt` beside this script by default (override the path with

@@ -92,7 +92,7 @@ a broker connection dropped mid-task never displays the last state it left behin
 
 Who sets it: automatically, at boundaries the extension already knows — turn start publishes
 `working`, settle publishes `idle`, a post addressed to exactly one other seat publishes `waiting`
-naming that seat, and a post opening with the fleet's stop word publishes `blocked` naming the rest
+naming that seat, and a post opening with the stop word publishes `blocked` naming the rest
 of its first line. One line corrects any of them by hand: `/state working`, `/state waiting <seat>`,
 `/state blocked <blocker>`. An unnamed `waiting` or `blocked` is refused, because a state with no
 name would hold silently; a `waiting` naming a seat this reader has heard no beat from is PUBLISHED

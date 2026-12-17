@@ -27,8 +27,8 @@ at all, so if you forget it every tool and client refuses on start and names bot
 (no default, must be set — `README.md` documents the whole surface).
 
 > **"Anonymous to taste" was removed from this section on purpose.** The line this one replaces —
-> "anonymous or credentialed to taste" — is measured in `features/tabichat-mqtt-broker-auth.md` as
-> one of the reasons the missing control stayed open: a document that calls authentication a style
+> "anonymous or credentialed to taste" — was recorded as one of the reasons the missing control
+> stayed open: a document that calls authentication a style
 > setting is not a warning, it is permission. An anonymous listener is now a known defect class, not
 > an option.
 >
