@@ -11,31 +11,26 @@ tell you which half the product does for you and which half is yours.
 
 ## What the product does, and what it cannot
 
-`laneadmin.ts:shouldHoldBeforeRenew` is `self === leadNick`, wired into the renew handler in `index.ts`. When the
-seat being replaced is the one named by `MQTT_LEAD_NICK`, the extension publishes the room-wide hold **before** the
-session change, and the wake hand-off `laneadmin.ts:wakeRenewedSeat` is told the seat was a lead — which is what
-puts the restore line first in the fresh session's directive. That covers `/renew` from every door — typed at the
-seat, requested remotely, and auto-renew at the context floor.
+A renewal publishes **nothing** room-wide, from any seat and any door. Fleet law `R-3007` retired the room-wide
+comms-state line — no hold at refresh, no restore at wake — because the line costs every lane context and no seat
+that loads the law obeys it. `laneadmin.ts:shouldHoldBeforeRenew` is still `self === leadNick`, and its one
+remaining reader is the wake act's role selector: it decides which sentence a renewed seat is told, and it starts
+no publish. Inbound, wordings already in the wild are still recognised as control orders
+(`laneadmin.ts:controlChannelOf`), so removing the emit did not relax the parser.
 
-It does **not** cover the human typing `/new` at that seat: that path bypasses the command handler, so a planned
-refresh still needs the broadcast by hand. The requirement used to be a promise in a seat contract; the code took
-it over because a promise broken on the record is not a control. Two consequences a seat should hold:
+What a verdict delivered during somebody else's renewal does instead: it is addressed to the lead nick, the broker
+holds it, and the refreshed seat's inbox carries it. Two consequences a seat should still hold:
 
-- **Never let the harness's own hold line stand in for yours.** Publish, then renew; never renew and publish after.
-  A hold that arrives after the session change is news about a gap that already happened.
-- **The hold is a room line like any other.** It runs the same publish tail every room post runs, so it is counted
-  and journalled by the author on the same terms — which means the sending seat can answer "did I send that?" about
-  it, and the answer for the socket failure is stated in the notice the seat gets when the publish throws.
-
-A hold is not redundant with a stop order. A stop ends work; a hold protects delivery. Under a stop alone a lane
-that is finishing still addresses the lead, and that verdict lands nowhere.
+- **A verdict filed by nobody is a closed leg.** Address the lead nick and land the report path; the delivery gap
+  is the broker's to hold, not yours to announce.
+- **The handoff is the durable part.** Everything a cold seat cannot derive belongs in the file, because no
+  broadcast is coming to carry a summary of it.
 
 ## The run, in order
 
-1. **Broadcast the hold first** — before the ledger, before any read, before anything that spends the remaining
-   context. `to: "all"`, `steer: true`, one sentence naming the lead nick and the restore line as the release
-   condition, and the clarification that work does not stop. It must be a steer: a normal post queues behind each
-   lane's whole run, which is exactly the traffic a hold exists to intercept. Recipient field only, never body text.
+1. **Write the handoff first** — before the ledger is re-read, before anything that spends the remaining
+   context. There is no broadcast step: fleet law `R-3007` retired it, and a seat that publishes one is spending
+   every lane's context on a line nobody obeys.
 2. **Write the handoff.** The broadcast is not the handoff — the ledger is. Commit what a cold seat cannot derive:
    every dispatch shipped this session with its ack state (or the words "no ack"), every merge landed and every
    merge held with the reason, the in-flight table (lane → what it holds, branch → awaiting, gate → running), the
@@ -44,9 +39,10 @@ that is finishing still addresses the lead, and that verdict lands nowhere.
 3. **Ask the human to refresh**, in plain terminal text, and supply the prompt: the seat to write, the outstanding
    asks by name, and the instruction to read the ledger block and the report directory before dispatching anything.
 4. **They refresh.** You do not restart your own seat on that path, and you never assume a lane self-starts.
-5. **Restore, then three acts in order:** the room-wide restore line; read the ledger, then list the report
-   directory by mtime and read the verdict lines; then re-ship every dispatch that has an ack and no report. Then
-   re-read live git, the fleet, and the remotes before quoting any pin or naming any branch — never a remembered sha.
+5. **Three acts in order on waking:** read the ledger, then list the report directory by mtime and read the
+   verdict lines; then re-ship every dispatch that has an ack and no report. No restore line goes out — the
+   refreshed inbox is how a lane's held verdict reaches you. Then re-read live git, the fleet, and the remotes
+   before quoting any pin or naming any branch — never a remembered sha.
 
 The re-ship must carry recovery facts regenerated from the machine at send time: the venue's git state, whether a
 report already exists at its path, the current tip, and what the lane holds. A dead lane's artifacts ADVANCE, so

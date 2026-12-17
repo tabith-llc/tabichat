@@ -340,6 +340,15 @@ export const adminVerdict = (opts: {
    * only a caller that HAS the dirs (index.ts → `resumeSearchDirs()`) gets the informative one.
    */
   resumeSearched?: string[];
+  /**
+   * #46 — WHAT the admission scan refused, when it refused a sheet that is sitting on disk. Optional
+   * and defaulted so every existing caller and cell reads the OLD sentence unchanged; a caller that
+   * has the scan's own verdict (index.ts → `handoffRefusal()`) gets a sentence that agrees with the
+   * filesystem instead of claiming no file exists in a directory that holds one. NAME and REASON only:
+   * no cell here reads a sheet's contents, and the match is anchored on this seat's nick, so another
+   * lane's file can neither be named nor quoted.
+   */
+  resumeRefusal?: { name: string; reason: string } | null;
 }): AdminVerdict => {
   // THE RECIPIENT GATE RUNS FIRST. A lane that is not the addressee has no business evaluating
   // authority, flags or RESUME state for somebody else's request — and must not print about it.
@@ -422,12 +431,19 @@ export const adminVerdict = (opts: {
     // false-negative generators clear before a force envelope exists, so the refusal now names the dirs
     // searched and the knob that moves them. Without `resumeSearched` the text is byte-identical to the
     // shipped one, which is what keeps the existing refusal cells honest instead of re-paired.
+    const refusal = opts.resumeRefusal ?? null;
     return {
       ok: false,
       speak: true,
-      reason: searched.length
-        ? resumeBarRefusal(searched)
-        : "no RESUME file for this seat yet; losing this session would leave it with no context",
+      // #46: a sheet that EXISTS and was refused gets its own sentence, carrying the predicate's own
+      // reason. Without it the two states collapsed into one claim, and the false one was the one
+      // printed. The no-file case keeps the shipped wording exactly — that claim is TRUE there.
+      reason: refusal
+        ? `A RESUME file for this seat IS on disk and was REFUSED: ${refusal.name} — ${refusal.reason} ` +
+          `Renewing anyway would hand the next seat nothing it can trust, so write a current one first.`
+        : searched.length
+          ? resumeBarRefusal(searched)
+          : "no RESUME file for this seat yet; losing this session would leave it with no context",
     };
   }
   // iid 17 — the bar is now current BY LEG and by PAYLOAD as well, and it runs only for the two
@@ -1006,17 +1022,21 @@ export const wakeDirective = (
   // produced on the record. The lead arm and both no-sheet arms end in the same clause, and that clause
   // is still the point: WAKE IS NOT RESUME, and resuming is the sheet's call to make, not the seat's.
   if (leadNick.trim() !== "") {
-    const restore =
-      `[tabichat][renew] this LEAD seat (${leadNick}) was renewed. FIRST ACT: publish the restore line to ` +
-      `the room — "lead seat restored — comms with ${leadNick} open again" — because lanes may be holding ` +
-      `finished verdicts addressed to a nick that was gone a moment ago. `;
+    // #44 — THIS ARM USED TO ORDER A BROADCAST. Its first sentence told the renewed seat to publish a
+    // room-wide restore line ("comms with <nick> open again") before anything else. Fleet law R-3007
+    // retired that line: no comms-state broadcast at refresh or at wake, ever, and no seat obeys the
+    // order it prints. What is LEFT here is not comms traffic and stays: read the handoff, read the
+    // report directory, and re-ship every dispatch that has an ack and no report. A verdict addressed
+    // to the lead nick travels whether or not anybody announces the seat's return — the broker holds
+    // it and the refreshed inbox carries it.
+    const lead = `[tabichat][renew] this LEAD seat (${leadNick}) was renewed. `;
     return path === null
-      ? restore +
-        `THEN say plainly that you woke ${wokePhrase(refusal)}, read the ledger files, and re-ship every dispatch ` +
+      ? lead +
+        `Say plainly that you woke ${wokePhrase(refusal)}, read the ledger files, and re-ship every dispatch ` +
         `that has an ack and no report. Do not pick your own next task.` +
         (refusal !== null ? ` ${searchedNote(refusal)}` : "")
-      : restore +
-        `THEN read your handoff at ${path}, read the report directory, and re-ship every dispatch that has an ` +
+      : lead +
+        `Read your handoff at ${path}, read the report directory, and re-ship every dispatch that has an ` +
         `ack and no report. A handoff says where you were; a lane's report says what it finished — neither ` +
         `says what to do next.` + legNote;
   }
@@ -1259,6 +1279,8 @@ export const autoRenewVerdict = (opts: {
   floorPct: number;
   renewedThisBoot: boolean;
   resumeWritten: boolean;
+  /** #46 — the admission scan's own verdict detail; see `adminVerdict`'s field of the same name. */
+  resumeRefusal?: { name: string; reason: string } | null;
   /** the seat's nick; defaults to `MQTT_NICK`, which is what a live seat already has */
   nick?: string;
   env?: Record<string, string | undefined>;
@@ -1274,8 +1296,18 @@ export const autoRenewVerdict = (opts: {
       ok: false,
       reason: `${Math.floor(opts.percent)}% is under the ${opts.floorPct}% floor (a renew re-reads the whole always-loaded block)`,
     };
-  if (!opts.resumeWritten)
-    return { ok: false, reason: "no RESUME file for this seat; renewing now would erase the only copy of its state" };
+  if (!opts.resumeWritten) {
+    const refusal = opts.resumeRefusal ?? null;
+    return {
+      ok: false,
+      // #46: same pair as the remote bar. A refused sheet on disk is named and its reason carried;
+      // the no-file sentence stays byte-identical for the case where it is the truth.
+      reason: refusal
+        ? `The RESUME file on disk was REFUSED: ${refusal.name} — ${refusal.reason} Renewing now would ` +
+          `erase the only copy of this seat's state and leave nothing behind it.`
+        : "no RESUME file for this seat; renewing now would erase the only copy of its state",
+    };
+  }
   // iid 17, same bar as the remote gate and the same rule about instrument faults — and the per-boot
   // loop brake above is untouched: it is the thing that stops a renew loop and it still runs FIRST.
   // It audits when the caller names the seat (a nick) and stays at the shipped verdict when it does
@@ -1473,17 +1505,26 @@ export const wakePickPath = (
  * room — one lane's restart is not a fleet event, and every room line lands in every lane's context
  * and is paid for thirteen times over.
  *
+ * #44 — WHAT THIS DECIDES NOW. It used to gate a room-wide publish in the renew handler. Fleet law
+ * `R-3007` retired that line, the emit is gone, and its ONE remaining reader is the wake act's role
+ * selector: whether the sentence a renewed seat is told names it as the coordinating seat. Kept rather
+ * than deleted because that selector is real and its blank cases are load-bearing; a cell in
+ * `tools/test_laneadmin.ts` pins the reader count at 1, so a second publish hanging off it reddens.
+ *
  * Both blank cases refuse: an empty self cannot be a lead, and an empty LEAD_NICK must not make some
- * random seat start broadcasting room-wide holds. That is the same blank-fallback discipline
+ * random seat take the lead's wake wording. That is the same blank-fallback discipline
  * ctxwarn.ts documents for the lead constant.
  */
 export const shouldHoldBeforeRenew = (self: string, leadNick: string): boolean =>
   self.trim() !== "" && leadNick.trim() !== "" && self.trim() === leadNick.trim();
 
 /**
- * The hold text, kept close to the wording lanes are already trained on ("hold all comms to <nick>
- * until the restore line lands"). A synonym would be a line a lane has to stop and interpret, and
- * the paired clause — work does NOT stop — is what keeps a hold from being misread as a stall order.
+ * The hold text, KEPT AS VOCABULARY AND NOT AS AN ORDER. Nothing publishes it any more — `R-3007`
+ * retired the line and the emit went with it — but `controlChannelOf` matches exactly these bytes, and
+ * seats running an older build still put them on the wire, into journals and held mail. Deleting the
+ * wording would leave those lines unrecognised; a synonym would be a line a lane has to stop and
+ * interpret. The paired clause — work does NOT stop — is what keeps a historical hold from being read
+ * as a stall order.
  */
 export const leadHoldLine = (nick: string): string =>
   `${nick} refreshing — hold all comms to ${nick} until the restore line lands. ` +

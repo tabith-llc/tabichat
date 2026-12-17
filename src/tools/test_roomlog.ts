@@ -240,20 +240,18 @@ check("a wild or nested topic is nobody's board", [nickFromHistTopic("chat/tabit
 const idx = readFileSync(join(import.meta.dir, "..", "extensions", "tabichat", "index.ts"), "utf8");
 check("journal written for EVERY room send — the tail that journals is shared, and every room path calls it", (() => {
   // leg 1123 re-pinned this cell, it did not relax it. The claim it exists to hold is "no room send
-  // escapes the journal". The shape moved: the tail that holds `journalAppend("out")` left
-  // `publishRoom` and became `roomSendTail`, because the awaited pre-renew hold needed the same tail
-  // and could not call a local. So the cell now asserts the three things that together are the claim:
-  // the journal write lives in the shared tail, publishRoom's two arms call it, and the hold path
-  // calls it too. Strip any one of the four and this goes RED.
+  // escapes the journal". Its fourth condition was the awaited pre-renew hold calling the same tail;
+  // fleet law R-3007 retired that publish (#44), so the condition is replaced by its inverse and the
+  // other three stay exactly as they were — strip any of them and this still goes RED.
   const tail = idx.indexOf("const roomSendTail = (payload");
   const out = idx.indexOf('journalAppend("out"');
   const pub = idx.indexOf("const publishRoom = (payload");
   const tailCalls = (idx.match(/afterRoomSend\(\);/g) || []).length;
   const delegates = /const afterRoomSend = \(\) => roomSendTail\(payload\);/.test(idx);
-  const holdCalls = /roomSendTail\(holdPayload\);/.test(idx);
-  return tail >= 0 && out > tail && out < pub && pub > tail && tailCalls === 2 && delegates && holdCalls;
+  const holdGone = !/roomSendTail\(holdPayload\);/.test(idx);
+  return tail >= 0 && out > tail && out < pub && pub > tail && tailCalls === 2 && delegates && holdGone;
 })(), true);
-check("NEGATIVE: the hold does not count lines by hand any more — ONE `publishedThisTurn++` in the file",
+check("NEGATIVE: line counting has ONE site — ONE `publishedThisTurn++` in the file (#44 removed the hand-counted hold with it)",
   (idx.match(/publishedThisTurn\+\+/g) || []).length, 1);
 check("journal written when a line is TAKEN INTO the buffer (in)", idx.includes('journalAppend("in"'), true);
 check("replay happens inside session_start after the room is set", idx.lastIndexOf("loadRoomLogTail(") > idx.indexOf("room = String(pi.getFlag"), true);

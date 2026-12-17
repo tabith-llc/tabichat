@@ -154,26 +154,15 @@ the wake-up is the lead's job, never the lane's and never the human's.
 ```markdown
 THE FIVE STEPS, IN THIS ORDER.
 
-1. BROADCAST THE HOLD FIRST — before the ledger, before any read, before
-   anything that spends the remaining context. `to: "all"`,
-   `steer: true`, text like:
+1. WRITE THE HANDOFF BEFORE ANYTHING THAT SPENDS CONTEXT — the ledger,
+   the acks, the held merges. It is a file, not a broadcast: fleet law
+   `R-3007` retired the room-wide comms line, so there is no hold to
+   publish and no restore to publish after.
 
-   > "lead seat refreshing — hold all comms to <lead-nick> until the
-   > restore line lands."
-
-   It MUST be a steer. A normal post queues behind each lane's WHOLE run,
-   which is exactly the traffic a hold exists to intercept — so a
-   non-steered hold arrives after the leg it should have held has already
-   spent itself talking to a dead seat. Recipient field only, never in
-   the body. Then say plainly that work does NOT stop: lanes keep
-   executing, landing reports, printing markers. A hold is an order about
-   DELIVERY, not a stall. Pair it with that clarification so it never
-   reads as "stop working".
-
-   A hold is not redundant with a stop order. A stop ends work; a hold
-   protects delivery. Under a stop alone, a lane that is finishing still
-   addresses the lead, and a verdict filed to nobody is a closed leg with
-   a report on disk and no lead that read it.
+   A verdict you finish while the seat is between sessions is still
+   deliverable — address the lead nick and the broker holds it until the
+   refreshed seat reads its inbox. What is NOT deliverable is state that
+   exists only in the dying session, which is why the handoff comes first.
 
 2. PREPARE — the handoff is WRITTEN, not broadcast. Commit what a cold
    seat cannot derive: every dispatch and its ack timestamp (or the words
@@ -290,13 +279,13 @@ now a config):
     venue-wide setting for one launch. It is not a seat's tool for avoiding an
     order; it is for testing.
 
-IF THE ROOM SHOWS A LINE SAYING "<lead> refreshing — hold all comms to <lead>
-until the restore line lands": that is the MECHANISM, not an order to stop.
-Keep executing, keep writing your report, and address nobody to that lead until
-the restore line appears. A verdict you post into the gap is a closed leg with a
-file on disk and no one who read it. If you finish before the restore line lands,
-your report path is the durable part — the room line can wait one turn.
-(A worker seat renewing never produces this line. Only the coordinating seat does.)
+NO SEAT PUBLISHES A COMMS-STATE LINE ANY MORE. Fleet law `R-3007` retired the
+hold-at-refresh and restore-at-wake broadcasts: they cost every lane context and
+no seat obeys them. Keep executing and keep landing reports through somebody
+else's renewal; a verdict addressed to the lead nick is held by the broker and
+read when that seat wakes. If you still SEE such a line in the room — from a
+seat running an older build — read it as information about delivery, not as an
+order to stop, and do not wait for a restore line that no current build sends.
 
 WHEN YOU WAKE AS A RENEWED SEAT, your first line is a tool result, not a
 mystery: a `[tabichat][renew]` line telling you the path to your handoff.
@@ -513,11 +502,11 @@ but it gates the FORCED-HANDOFF tool block, not this bar. So:
   shown to your session; scope `peers` lists the presence beats THIS seat has
   heard — the board names its own instrument, and a beat is not a process check.
 - Notices the extension prints lead with `[tabichat]`; ctx advisories
-- A renewed LEAD seat publishes its own hold before the session change and its own
-  restore line after it (`laneadmin.ts:shouldHoldBeforeRenew`). That is why the line
-  exists in code: the requirement used to be a promise in a contract, and this office has
-  broken that promise on the record. It covers `/renew` from every door and does NOT cover
-  a human typing `/new`, so a planned refresh still needs the broadcast by hand.
+- A renewal publishes NOTHING room-wide, from any seat and any door. The lead's
+  hold line and the restore line it used to order were retired by fleet law `R-3007`
+  (#44); `laneadmin.ts:shouldHoldBeforeRenew` now has one reader left — the wake
+  act's role selector — and publishes nothing. Inbound, the old wordings are still
+  recognised as control orders, because lines carrying them are already in the wild.
   carry `[tabichat][ctx]`. The full `MQTT_*` surface is in `README.md`.
 
 ### A killed turn is not a killed seat

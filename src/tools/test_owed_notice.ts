@@ -239,10 +239,12 @@ const mount = async () => {
       roomTopics: [...new Set(sent.map((p) => p.topic))],
     };
   };
-  /** ONE turn whose only room write is the shipped pre-renew hold, driven through the shipped `/renew`
-   *  handler rather than re-implemented here: what the handler does to the socket is the thing asserted.
-   *  `mode: "refused"` makes the stub invoke the publish callback with an Error, which is how a real client
-   *  reports a write the socket did not take — the handler's `catch` branch then owns the outcome. */
+  /** ONE turn driven through the shipped `/renew` handler rather than re-implemented here: what the
+   *  handler does to the socket is the thing asserted. #44 moved its subject — the pre-renew hold it
+   *  used to drive is retired by fleet law R-3007 — so this now measures the RENEW's own socket
+   *  behaviour and the notices around it. `mode: "refused"` still makes the stub invoke publish
+   *  callbacks with an Error, so a cell can tell "published nothing by choice" from "wrote nothing
+   *  because the socket refused". */
   const holdTurn = async (mode: "ok" | "refused" = "ok") => {
     const before = client.publishes.length;
     await dispatch("agent_start", {});
@@ -372,50 +374,53 @@ says("S3 agent_start opens the turn's budget", INDEX_SRC, "publishedThisTurn = 0
 }
 
 // ─── cell 7 — THE PRE-RENEW HOLD IS COUNTED (C-2) ───────────────────────────────────────
-// The hold is published on its own callback in the `/renew` handler and never passes `publishRoom`, so
-// the counter that decides the notice had one KNOWN bypass left at a prior leg: a lead whose turn produced
-// only the hold was told "nothing was published" after publishing to every lane. Driven through the
-// shipped handler, not re-implemented here. `shouldHoldBeforeRenew` is `self === leadNick`, and this
-// file deletes MQTT_LEAD_NICK so the lead is ctxwarn.ts's shipped default — so the mount that can reach
-// the hold is one whose own nick is that lead, set for this cell and restored at the end of it.
+// ─── cell 7 — #44: the renew publishes NOTHING room-wide, from every door ───────────────────────
+// RE-PAIRED, NOT DELETED. This block used to prove the hold's counter bypass was closed: the hold was
+// published on its own callback, never through `publishRoom`, so a lead whose only room write was the
+// hold was told "nothing was published" after reaching every lane. R-3007 retired the line and the
+// emit, which removes the bypass AND its proof. What replaces it is the rule the retirement states,
+// driven through the same shipped handler on a LEAD mount — the one mount that could reach the hold —
+// paired so a zero cannot read as a handler that never ran.
 {
   process.env.MQTT_NICK = LEAD_NICK_DEFAULT;
   const m = await mount();
   m.arm();
   const r = await m.holdTurn();
-  check("C7a CONTROL the shipped /renew handler ran to its own success branch (its words: lead hold published)", r.renewSaid, 1);
-  check(`C7b CONTROL one room line went out on the hold's own shape (to:"all", steer:true, "hold all comms"), topics: ${r.roomTopics.join(",")}`, r.holds, 1);
-  check("C7c CONTROL the hold uses the FLAT topic whatever the seat's env — that is its delivery shape", r.roomTopics.join(","), ROOM_TOPIC);
-  check("C7 NEGATIVE a turn whose only room publish was the hold prints no false notice", r.notices, 0);
-  // paired on the SAME mount: publishing nothing at all must still print, so C7's 0 is the count speaking,
-  // not a notice gone quiet on the lead shape.
+  check("#44 C7a the lead renew wrote NOTHING to a room topic (hold shape gone, restore shape never existed here)",
+    r.roomSends, 0);
+  check("#44 C7b NEGATIVE CONTROL the mount really can publish: the same seat's /say reaches the room",
+    await (async () => {
+      await m.say("iid29 the seat still speaks after its renew");
+      return m.client.publishes.filter((p) => isRoomSend(p.topic)).length;
+    })() > 0, true);
+  check("#44 C7c and neither hold notice exists on any branch (success or failure wording)",
+    [r.renewSaid, r.renewFailed], [0, 0]);
+  // The owed-turn notice is the reason this file exists, so the retire must not silence it: an armed
+  // inbound line with no publish in the turn still owes its notice, on a LEAD mount.
   m.arm();
   const q = await m.turn("none");
-  check(`C7d POSITIVE the same lead mount, a turn that published nothing, still prints (roomSends ${q.roomSends})`, q.notices, 1);
+  check(`#44 C7 NEGATIVE the same lead mount still owes its notice when it published nothing (notices ${q.notices})`, q.notices, 1);
   process.env.MQTT_NICK = "t29seat";
 }
 
-// ─── cell 8 — the hold's PLACEMENT (test surface only, no shipped byte) ───────────────
-// 998's own comment states the rule: the bump sits AFTER the await "so a publish the socket rejected is
-// NOT counted". Nothing measured that rule — PLANT D, the bump moved to before the `await`, read
-// 25/25 GREEN at base 20c21d5d (quoted in the leg's report), so the guard was missing while the byte was
-// right. This cell drives the same shipped handler with the stub REFUSING the write, so the only way the
-// notice can go quiet is a counter moved by a hand-off that never reached the socket: exactly the false
-// silence iid 29 is about, and the weaken-the-check class if it were instead made silent by default.
+// ─── cell 8 — #44: a refusing socket changes nothing about the above ────────────────────────────
+// The old cell 8 drove the hold's own failure branch. That branch is gone with the emit, so the
+// surviving question is the one a reviewer will ask: is cell 7's zero a CHOICE or a stub that never
+// wrote anything? Same handler, same mount, socket refusing every write — the renew still publishes
+// nothing, and an ordinary publish on that socket is still attempted and counted.
 {
   process.env.MQTT_NICK = LEAD_NICK_DEFAULT;
   const m = await mount();
   m.arm();
   const r = await m.holdTurn("refused");
-  check("C8a CONTROL the handler took its own FAILURE branch (its words: lead hold NOT published)", r.renewFailed, 1);
-  check("C8b CONTROL the success branch did NOT run (no 'lead hold published' line on a refused write)", r.renewSaid, 0);
-  check(`C8c CONTROL the publish call really reached the socket wrapper (roomSends ${r.roomSends}) — this cell is not passing on an empty path`, r.roomSends, 1);
-  check("C8 a hold the socket REFUSED buys no silence: the owed notice still prints (count 1)", r.notices, 1);
-  // the pair, on the SAME mount: with the write accepted the notice must go quiet again, so C8's 1 is the
-  // refusal speaking — not a notice gone mute for every lead turn.
-  m.arm();
-  const ok = await m.holdTurn("ok");
-  check("C8d PAIR the same mount with the write ACCEPTED prints nothing (count 0)", ok.notices, 0);
+  check("#44 C8a with the socket refusing every write, the lead renew still publishes no room line", r.roomSends, 0);
+  check("#44 C8b and no hold wording appears on the failure branch either (it was removed, not silenced)",
+    [r.renewSaid, r.renewFailed], [0, 0]);
+  check("#44 C8c CONTROL the refusal is real: one ordinary publish is attempted on that socket",
+    await (async () => {
+      await m.say("iid29 attempted on a refusing socket");
+      return m.client.publishes.filter((p) => isRoomSend(p.topic)).length;
+    })(), 1);
   process.env.MQTT_NICK = "t29seat";
 }
 

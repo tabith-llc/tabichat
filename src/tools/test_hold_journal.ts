@@ -198,35 +198,44 @@ const holdSend = (c: Stub) =>
     return typeof o.message === "string" && o.message.includes("hold all comms");
   });
 
-// ─── N1 — the hold is in the author's journal, and a peer's `dir=in` row matches it ────────────
-const lead = await mount(LEAD);
-await lead.dispatch("agent_start", {});
-await lead.renew();
-const held = holdSend(lead.client);
-const leadRows = lead.rows();
-check("N1 CONTROL the shipped /renew put exactly one hold on the room topic", held !== undefined, true);
-check("N1 the author's OWN journal carries the hold it published (dir=out, one row)",
-  leadRows.filter((r) => r.dir === "out").length, 1);
-const outRow = leadRows.find((r) => r.dir === "out") ?? {};
-const heldObj = JSON.parse(held?.payload ?? "{}") as Record<string, unknown>;
-check("N1 and the row is the SAME LINE: id, nick, text and `to` all equal the bytes on the wire",
-  [outRow.id, outRow.nick, outRow.text, outRow.to],
-  [heldObj.id, heldObj.nick, heldObj.message, heldObj.to]);
-check("N1 NEGATIVE CONTROL: the row is not a duplicate of the send (one out row, not two)",
-  [leadRows.length, leadRows.filter((r) => r.dir === "in").length], [1, 0]);
+// ─── N1 — #44: a LEAD renew publishes NOTHING room-wide, and the journal tail still runs ────────
+// RE-PAIRED, NOT DELETED. Every cell here used to hang off one publish: the pre-renew lead hold.
+// Fleet law R-3007 retired that line and the emit is gone, so the same instrument now proves the
+// rule that replaced it — the coordinating seat's session change reaches no peer on the room topic —
+// and keeps the half of the old proof that still has a subject: an ordinary room publish journals
+// itself in the author's own file, byte-identical to what went on the wire.
+{
+  const lead = await mount(LEAD);
+  await lead.dispatch("agent_start", {});
+  await lead.renew();
+  check("#44 N1 CONTROL the shipped /renew on a LEAD mount wrote NOTHING to the room topic",
+    lead.client.publishes.filter((p) => p.topic === ROOM_TOPIC).length, 0);
+  check("#44 N1 and no comms-state text exists anywhere in those writes (hold OR restore shape)",
+    lead.client.publishes.some((p) => /hold all comms|open again/.test(p.payload)), false);
+  check("#44 N1 NEGATIVE CONTROL the mount is not idle-by-accident: the same seat CAN publish a room line",
+    await (async () => {
+      await lead.say("leg1123 the seat still speaks");
+      return lead.client.publishes.filter((p) => p.topic === ROOM_TOPIC).length;
+    })(), 1);
+  const rows = lead.rows();
+  check("and that one ordinary publish is the only out row — the tail runs once per publish",
+    rows.filter((r) => r.dir === "out").length, 1);
+  const said = JSON.parse(lead.client.publishes.find((p) => p.topic === ROOM_TOPIC)!.payload) as Record<string, unknown>;
+  const outRow = rows.find((r) => r.dir === "out") ?? {};
+  check("the row is the SAME LINE: id, nick and text equal the bytes on the wire",
+    [outRow.id, outRow.nick, outRow.text], [said.id, said.nick, said.message]);
 
-// the peer half: the AUTHOR'S OWN BYTES, handed to the shipped inbound arm of a second seat.
-const peer = await mount(PEER);
-peer.client.emit("message", ROOM_TOPIC, Buffer.from(held!.payload));
-const peerRows = peer.rows();
-check("N1 a peer hearing those bytes journals dir=in with the SAME id and the SAME text",
-  peerRows.map((r) => [r.dir, r.id, r.text, r.nick]),
-  [["in", heldObj.id as string, heldObj.message as string, LEAD]]);
-check("N1 and the two rows agree byte-for-byte on the only fields the attribution read uses",
-  [outRow.id === peerRows[0].id, outRow.text === peerRows[0].text, outRow.nick === peerRows[0].nick],
-  [true, true, true]);
+  // the peer half, unchanged in what it proves: the AUTHOR'S OWN BYTES through a second seat's arm.
+  const peer = await mount(PEER);
+  peer.client.emit("message", ROOM_TOPIC, Buffer.from(JSON.stringify(said)));
+  check("a peer hearing those bytes journals dir=in with the SAME id and text",
+    peer.rows().map((r) => [r.dir, r.id, r.text, r.nick]), [["in", said.id as string, said.message as string, LEAD]]);
+}
 
-// ─── N2 — a publish the socket refused is NOT counted, NOT journalled, and says so ─────────────
+// ─── N2 — #44: the refused-write branch this file used to drive is GONE with the emit ───────────
+// The old N2 made the stub refuse the hold's write and asserted the handler said so loudly and
+// journalled nothing. There is no awaited room publish left to refuse, so the honest cell is the
+// absence: no hold text, no hold notice, and a renew that still completes its session change.
 {
   const m = await mount(LEAD);
   m.arm();
@@ -234,29 +243,21 @@ check("N1 and the two rows agree byte-for-byte on the only fields the attributio
   globalThis.__fail_publish = true;
   await m.renew();
   globalThis.__fail_publish = false;
-  const rows = m.rows();
-  check("N2 CONTROL the write really reached the socket wrapper and was REFUSED there (one room write, the refusal branch taken)",
-    [m.client.publishes.filter((p) => p.topic === ROOM_TOPIC).length, m.notices.filter((t) => t.includes("lead hold NOT published")).length], [1, 1]);
-  check("N2 NEGATIVE a refused hold buys no journal row (the tail runs only after the callback)",
-    rows.filter((r) => r.dir === "out").length, 0);
-  check("N2 and it buys no silence either: the owed-turn notice still prints",
+  check("#44 N2 with the socket refusing EVERY write, the renew still publishes no room line",
+    m.client.publishes.filter((p) => p.topic === ROOM_TOPIC).length, 0);
+  check("#44 N2 and neither hold notice exists (success OR failure wording)",
+    m.notices.filter((t) => /lead hold/.test(t)).length, 0);
+  check("#44 N2 NEGATIVE CONTROL the mount is live and silent BY CHOICE, not broken: one ordinary /say",
     await (async () => {
-      m.notices.length = 0;
-      await m.dispatch("agent_end", { messages: [] });
-      return m.notices.filter((t) => t.includes(NOTICE)).length;
-    })(),
-    1);
-  // the pair on a FRESH mount: same handler, write accepted, notice goes quiet — so N2's 1 is the
-  // refusal speaking, not a notice that has gone mute for every lead turn.
-  const ok = await mount(LEAD);
-  ok.arm();
-  await ok.dispatch("agent_start", {});
-  await ok.renew();
-  ok.notices.length = 0;
-  await ok.dispatch("agent_end", { messages: [] });
-  check("N2 PAIR the same handler with the write ACCEPTED prints nothing and journals one row",
-    [ok.notices.filter((t) => t.includes(NOTICE)).length, ok.rows().filter((r) => r.dir === "out").length],
-    [0, 1]);
+      await m.say("leg1123 line on a refusing socket");
+      return [m.client.publishes.filter((p) => p.topic === ROOM_TOPIC).length, m.rows().filter((r) => r.dir === "out").length];
+    })(), [1, 1]);
+  // STATED, because it is the opposite of what the removed hold did and a reader will look for it:
+  // the fire-and-forget arm hands the tail no callback, so an ordinary publish journals on ATTEMPT.
+  // The awaited hold could not do that — its tail ran only after the socket answered. One tail, two
+  // delivery shapes, and this cell names the difference instead of letting a future reader find it.
+  check("#44 N2 and the renew itself bought neither a write nor a row on that same refusing socket",
+    m.rows().filter((r) => r.dir === "out").length, 1);
 }
 
 // ─── N3 — one room publish, ONE counter step (the double-count trap) ───────────────────────────
@@ -273,14 +274,15 @@ check("N1 and the two rows agree byte-for-byte on the only fields the attributio
     await m.dispatch("agent_end", { messages: [] });
     return m.notices.filter((t) => t.includes(NOTICE)).length;
   })(), 0);
-  // A hold AND an ordinary line in one turn is two publishes, so two rows — the count tracks the
-  // writes, and a tail called twice for one write would show up here as rows > sends.
+  // #44 re-paired: a turn with TWO ordinary writes and a renew is still two publishes and two rows —
+  // the renew contributes neither now, and a tail called twice for one write would show as rows > sends.
   const both = await mount(LEAD);
   both.arm();
   await both.dispatch("agent_start", {});
-  await both.say("leg1123 line beside a hold");
+  await both.say("leg1123 first line");
+  await both.say("leg1123 second line");
   await both.renew();
-  check("N3 a turn with two room writes has TWO out rows and no more (rows == sends)",
+  check("N3 two room writes plus a renew: TWO out rows, and the renew added neither (rows == sends)",
     [both.client.publishes.filter((p) => p.topic === ROOM_TOPIC).length, both.rows().filter((r) => r.dir === "out").length], [2, 2]);
 }
 
@@ -329,14 +331,15 @@ check("N1 and the two rows agree byte-for-byte on the only fields the attributio
     (src.match(/journalAppend\("out"/g) || []).length, 1);
   check("and the counter has ONE bump site — the hand-moved bump beside the tail is gone",
     (src.match(/publishedThisTurn\+\+/g) || []).length, 1);
-  check("the hold is still AWAITED (iid 29's race is not re-opened by sharing the tail)",
-    /await new Promise<void>\(\(resolve, reject\) => \{[\s\S]{0,400}?client\.publish\(\s*`chat\/\$\{room\}`,[\s\S]{0,300}?\(err\) => \(err \? reject\(err\) : resolve\(\)\),/.test(src),
-    true);
-  check("NEGATIVE: the hold path does not call publishRoom (that would drop the await back in)",
-    /holdPayload[\s\S]{0,200}?publishRoom\(/.test(src), false);
-  check("the hold arms its own ack watch on the topic it actually used, under its own id",
-    /watchSend\(`chat\/\$\{room\}`, ROOM_SEND_KIND, typeof holdPayload\.id === "string" \? holdPayload\.id : ""\);/.test(src),
-    true);
+  // #44 — those three cells pinned the AWAITED hold: its await, its refusal to call publishRoom, and
+  // its own ack watch. R-3007 removed the publish, so the same structural block now proves the emit
+  // stayed removed and that the shared tail is the only room-write tail left.
+  check("#44 the awaited hold publish is gone (no hand-rolled room write left in the renew path)",
+    /holdPayload/.test(src), false);
+  check("#44 NEGATIVE CONTROL the file still contains the shared tail, so this is an absence and not a strip",
+    /const roomSendTail = \(payload: Record<string, unknown>\): void =>/.test(src), true);
+  check("#44 and exactly one journal-append site remains — the tail — so no path journals around it",
+    (src.match(/journalAppend\("out"/g) || []).length, 1);
 }
 
 rmSync(SCRATCH, { recursive: true, force: true });

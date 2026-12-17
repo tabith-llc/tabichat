@@ -103,7 +103,6 @@ import {
   pendingNotice,
   renewDispatchFailed,
   errOneLine,
-  leadHoldLine,
   shouldHoldBeforeRenew,
   wakePathFor,
   type WakePickState,
@@ -831,6 +830,24 @@ export default function (pi: ExtensionAPI) {
 
   const handoffOnDisk = (): boolean => resumeScan().ok;
 
+  /**
+   * #46 — WHAT the scan refused, beside WHETHER it refused. `handoffOnDisk()` answers the admission
+   * question with a boolean, and the boolean is the right thing to gate on. The SENTENCE was the bug:
+   * a caller holding only that boolean cannot tell "this seat never wrote a sheet" from "a sheet is
+   * sitting right here and belongs to a different task", so the refusal printed the first claim over
+   * the second state — in a directory that visibly holds a file.
+   *
+   * This returns the predicate's own verdict detail and NOTHING else: the filename and its reason,
+   * straight off `pickResumeHandoff`. No content is read, ever — `picked` is a NAME, and the match is
+   * anchored on this seat's own nick, so another lane's sheet can neither be named nor quoted here.
+   * Null when the scan ADMITTED a sheet (nothing to explain) or when no `RESUME-<nick>-*.md` matched
+   * at all (there the honest sentence really is "no file", and the caller keeps saying that).
+   */
+  const handoffRefusal = (): { name: string; reason: string } | null => {
+    const s = resumeScan();
+    return s.ok || s.picked === null ? null : { name: s.picked, reason: s.reason };
+  };
+
   /** The slice of the pi context the admin routes touch. */
   type AdminCtx = {
     isIdle: () => boolean;
@@ -915,6 +932,8 @@ export default function (pi: ExtensionAPI) {
       env: process.env,
       idle: ctx.isIdle(),
       resumeWritten: handoffOnDisk(),
+      // #46 — the sentence beside the verdict: when a sheet exists and was refused, say WHICH and why.
+      resumeRefusal: handoffRefusal(),
       // #821 — the request may carry the leg the dispatcher says the seat is on; that is the key the
       // renewal bar compares against. Absent (every request until now), the seat's boot-time pin
       // stays the key, unchanged. Type-checked because the payload arrives off an unauthenticated wire.
@@ -2848,6 +2867,8 @@ export default function (pi: ExtensionAPI) {
       floorPct: CTX_FORCE,
       renewedThisBoot: AUTO_RENEWED.has(nick),
       resumeWritten: handoffOnDisk(),
+      // #46 — same pairing at the self-renew door: the floor's own sentence travels with its boolean.
+      resumeRefusal: handoffRefusal(),
       // The seat's own nick, so this door runs the same handoff audit the remote gate runs (iid 17).
       // `resumeWritten` only says a file exists; naming the seat is what lets the audit read the newest
       // one for THIS lane and judge its content, its age, and — where the launcher declares one — its leg.
@@ -3165,53 +3186,13 @@ export default function (pi: ExtensionAPI) {
         }
         RENEW_INFLIGHT.set(nick, Date.now());
       }
-      // THE LEAD HOLD, and it lives HERE rather than at each caller on purpose: the human typing
-      // /renew, a remote admin request and auto-renew at the floor all land in this handler, so one
-      // insertion covers all three doors. A lead seat that replaces its session without telling the
-      // room is a failure this office has produced on the record — lanes finish real work, address
-      // the lead, and the verdict lands nowhere. The requirement already existed as a promise in a seat
-      // contract; a promise broken on the record is not a control.
-      //
-      // Awaited, deliberately: session_shutdown closes the socket after ~1 s per publish, and a
-      // fire-and-forget hold would race the very session change that makes it necessary. to="all"
-      // because a hold is a fleet fact; steer=true because a normal post queues behind each lane's
-      // WHOLE run, which is exactly the traffic a hold exists to intercept.
-      if (client && room && shouldHoldBeforeRenew(nick, LEAD_NICK)) {
-        const hold = leadHoldLine(nick);
-        const holdPayload = roomPayload({ nick, message: hold, id: msgId(nick, ++msgSeq, BOOT), ts: Date.now(), to: "all", steer: true });
-        try {
-          await new Promise<void>((resolve, reject) => {
-            client.publish(
-              `chat/${room}`,
-              JSON.stringify(holdPayload),
-              {},
-              (err) => (err ? reject(err) : resolve()),
-            );
-            // The watch is armed on the SAME tick the write is handed over — exactly where
-            // `publishRoom`'s flat arm arms it — and never after the `await`: by then the broker's
-            // echo may already have come back and found nothing to settle, which would leave a
-            // delivered hold to age out as an alarm. Topic is the FLAT room topic, whatever
-            // MQTT_SENDER_TOPIC says, because that is the hold's delivery shape and the topic the
-            // echo will actually arrive on.
-            watchSend(`chat/${room}`, ROOM_SEND_KIND, typeof holdPayload.id === "string" ? holdPayload.id : "");
-          });
-          // iid 29 counted it; leg 1123 JOURNALS it. This hand-off is a room line — `chat/<room>`,
-          // `to:"all"`, `steer:true`, minted by this seat — so it runs the same tail every other room
-          // publish runs, and runs it AFTER the await: a hold the socket refused is counted nowhere,
-          // kept nowhere, and the `catch` below still says so loudly. Before this the hold consumed a
-          // counter number and reached every peer while the author's own journal held nothing, so the
-          // seat that sent it could not answer "did I send that?" about a line it had in fact sent.
-          roomSendTail(holdPayload);
-          ctx.ui.notify(`[tabichat][renew] lead hold published (steered, to=all) before the session change`, "info");
-        } catch (e) {
-          // Loud, and the renew still proceeds: a lead whose socket is gone cannot notify anybody, but
-          // refusing the renew would strand it at 100 % for no reason. Say which half failed.
-          ctx.ui.notify(
-            `[tabichat][renew] lead hold NOT published (${errOneLine(e)}) — the renew proceeds; lanes may post into this seat until it restores`,
-            "warning",
-          );
-        }
-      }
+      // NO COMMS BROADCAST ON THIS PATH. This handler used to publish a room-wide hold here,
+      // `to:"all"`, `steer:true`, before the session change. Fleet law R-3007 retired that line:
+      // the lead seat publishes no comms-state broadcast at refresh or at wake, and lanes post
+      // verdicts to the lead nick whenever they are ready — the broker's held mail and the
+      // refreshed seat's inbox carry them. The INBOUND parser is untouched on purpose: lines
+      // already in the wild still carry that text and must keep being recognised as control
+      // orders (`laneadmin.ts:controlChannelOf`).
       await ctx.waitForIdle();
       let rearmed = false;
       const r = await ctx.newSession({
