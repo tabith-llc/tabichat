@@ -806,6 +806,22 @@ export const renewDispatchFailed = (err: string): string =>
   `renew dispatch FAILED (${err}) — nothing was renewed. ${RENEW_COMMAND} is registered by this same extension, so this is a broken command path, not a refusal.`;
 
 /**
+ * tabichat#49 — THE OTHER HALF OF `ARMED`, and the only new word this row adds.
+ *
+ * An arm answers `ARMED` and promises a run at the next idle boundary. Until this existed the
+ * promise had no second line: when the boundary refused the run (a fresh in-flight stamp, a young
+ * settle record, a cancelled replacement) the cause went to the seat's own terminal and to the
+ * diagnostic file, and the requester who was told ARMED heard nothing more. Three arms in one
+ * evening read exactly like three successful ones.
+ *
+ * So a refusal that arrives ON BEHALF OF AN ARM carries this prefix, and the cause still follows
+ * verbatim: the two facts a reader needs are "this did not rotate" and "here is why". Pure, so
+ * the gate executes both halves instead of grepping for the word.
+ */
+export const renewArmedStalled = (cause: string): string =>
+  `ARMED but STALLED — this seat did NOT rotate: ${cause}`;
+
+/**
  * THE WAKE HALF, bought by a real renew.
  *
  * What the wire proved, and what it did NOT: a remote renew reached the lane, passed the verdict
