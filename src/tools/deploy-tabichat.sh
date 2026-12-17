@@ -29,6 +29,8 @@
 #       Nothing is staged, nothing is published, no gate runs. This exists so a harness that builds a
 #       tree of shipped bytes (src/tools/tls-two-seat.sh builds a seat dir) can ask the same question the
 #       deploy asks instead of carrying a third copy of the answer.
+#   tools/deploy-tabichat.sh --check-sinks  # read-only: judge the INCOMING environment — both scratch
+#       sinks set to absolute paths, or refuse non-zero. Arms nothing; see tabichat#28 below.
 #
 # Env:
 #   EXT      which extension to deploy: tabichat (default) or fs-gate
@@ -211,7 +213,7 @@ GATES+=(test_single_session.ts)
 TARGET="${TARGET:-$HOME/.pi/agent/extensions/$EXT}"
 SRC="$BASE/extensions/$EXT"
 
-dry=0; gates=1; want_physical=0
+dry=0; gates=1; want_physical=0; sink_check=0
 # --loadcheck is recognised HERE, before the loop below, for one reason: the loop refuses any word it
 # does not know, and a directory name is exactly such a word. The handler runs further down, after
 # load_check_tree exists (line numbers are not the point — the function must be defined first) and before
@@ -228,12 +230,52 @@ for a in "$@"; do
     --dry-run) dry=1 ;;
     --no-gates) gates=0 ;;
     --physical) want_physical=1 ;;
+    --check-sinks) sink_check=1 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'REFUSED: %s\n' "$*" >&2; exit 1; }
+
+# tabichat#28 — THE SINKS ARE ARMED HERE, ONCE, FOR EVERY CELL THIS TOOL RUNS. A cell that mounts the
+# product entry with MQTT_DIAG_LOG and MQTT_EXIT_LOG unset does not get "off": the sinks resolve to the
+# box defaults (diaglog.ts DIAG_DEFAULT_SUBPATH under the real HOME; exitlog.ts EXIT_LOG_DEFAULT, an
+# absolute path a scratch cwd cannot redirect), and those are shared files every seat writes to. The
+# per-cell assignments are the memory half and test_sink_guard.ts checks them; THIS is the provision
+# half — the setting lives in the runner, so a new cell inherits it whether or not its author knew.
+# The member set is NOT hand-listed here: every existing and future member inherits by construction,
+# which is the lesson deploy-tabichat.sh:85-89 records for the module arrays (a hand-written list drifts).
+GATE_SINKS_SCRATCH=""
+arm_scratch_sinks() {
+  [ -n "$GATE_SINKS_SCRATCH" ] && return 0
+  GATE_SINKS_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/tabichat-gate-sinks-XXXXXX")" \
+    || die "cannot create the gate scratch dir — refusing to run cells that would append to the box's shared logs"
+  MQTT_DIAG_LOG="$GATE_SINKS_SCRATCH/tabichat-diag.log"
+  MQTT_EXIT_LOG="$GATE_SINKS_SCRATCH/lane-exits.log"
+  export MQTT_DIAG_LOG MQTT_EXIT_LOG
+  require_sink_env
+}
+# The refusal, and the negative the ticket names: a run whose environment leaves either sink unset (or
+# pointing somewhere relative) does NOT proceed and append — it dies here, non-zero, saying which knob.
+require_sink_env() {
+  local v val
+  for v in MQTT_DIAG_LOG MQTT_EXIT_LOG; do
+    val="${!v:-}"
+    case "$val" in
+      /*) ;;
+      *) die "$v is unset or not an absolute path — a cell run without both scratch sinks appends to the box's shared logs, so this run is refused (tabichat#28)" ;;
+    esac
+  done
+}
+
+# --check-sinks judges the INCOMING environment and arms nothing: this is the contract a caller can
+# test physically — unset in, non-zero out; both absolute paths in, zero out.
+if [ "$sink_check" = 1 ]; then
+  require_sink_env
+  say "both scratch sinks are set to absolute paths — every cell run inherits them"
+  exit 0
+fi
 
 # THE PHYSICAL ARRAY HAS AN EXECUTOR NOW. These are the checks that need docker, so they are not
 # deploy gates — but they are also the checks that prove a broker REFUSES, and a list nobody runs is a
@@ -243,6 +285,7 @@ die() { printf 'REFUSED: %s\n' "$*" >&2; exit 1; }
 # when it could not run, so "NOT RUN" can never be read as a pass.
 if [ "$want_physical" = 1 ]; then
   say "physical checks for EXT=$EXT: ${PHYSICAL[*]}"
+  arm_scratch_sinks   # tabichat#28: the physical members are cell runs too — they inherit the sinks
   phy_fail=0; phy_failed=""
   for t in "${PHYSICAL[@]}"; do
     [ -f "$BASE/tools/$t" ] || { say "  MISSING  $t — declared but not in the tree"; phy_fail=1; phy_failed="$phy_failed $t(file absent)"; continue; }
@@ -302,6 +345,7 @@ fi
 
 if [ "$gates" = 1 ]; then
   command -v "$BUN" >/dev/null 2>&1 || die "bun not found at $BUN — gates cannot be trusted"
+  arm_scratch_sinks   # tabichat#28: armed once here, inherited by every member below
   # DETERMINISM, measured on this host and FIXED at the source on :
   # test_steer.ts and test_ctxwarn.ts assert the DEFAULT lead nick ("lead-agent"), and both read the
   # module that honours MQTT_LEAD_NICK. An operator's shell may export MQTT_LEAD_NICK (a launcher
@@ -311,6 +355,7 @@ if [ "$gates" = 1 ]; then
   # which terminal fired it. `env -u MQTT_LEAD_NICK` is kept here as a belt-and-braces guard for any
   # OTHER gate that ever grows the same dependency; it is no longer load-bearing for these two.
   for t in "${GATES[@]}"; do
+    require_sink_env   # tabichat#28: re-judged per member, so a loop that ever loses the sinks dies here instead of appending
     say "gate: $t (MQTT_LEAD_NICK withheld — the tests pin the shipped default)"
     (cd "$BASE" && env -u MQTT_LEAD_NICK "$BUN" "tools/$t" >/dev/null) \
       || die "$t is not green; fix it instead of deploying around it"
