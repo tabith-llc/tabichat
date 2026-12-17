@@ -598,8 +598,7 @@ check("…and nothing stayed behind at the old core-tools path — a shim there 
     [false, false, true]);
   check("the fire's terminal row is written AFTER the publish and the attempt row BEFORE it",
     tool.indexOf("ledgerAppend(isFire") < tool.indexOf("await publish(S.firedMessage") &&
-      tool.indexOf("await publish(S.firedMessage") < tool.indexOf("await waitEcho(id)") &&
-      tool.indexOf("await waitEcho(id)") < tool.indexOf("outcome: verdict.outcome"),
+      tool.indexOf("const via = await carriage") < tool.indexOf("outcome: verdict.outcome"),
     true);
   check("…and the refusal path journals `failed`, not a silence",
     has(/deliveryRow\(\{ \.\.\.row, msgId: id \}, \{ ok: false/), true);
@@ -720,14 +719,22 @@ check("#54 the legacy mapping is unchanged for callers that pass no outcome: ok-
 check("#54 the daemon subscribes to the topic it writes — the echo is the carriage signal and it arrives on that subscription",
   /client\.subscribe\(WRITE\.topic\)/.test(tool), true);
 check("#54 the fire path waits on the echo and journals the verdict's outcome and reason — `sent` never appears from a bare PUBACK again",
-  [/await waitEcho\(id\)/.test(tool), /carriageVerdict\(\{ carriage: via \?\? "none"/.test(tool), /outcome: verdict\.outcome/.test(tool)],
+  [/const carriage = waitEcho\(id\)/.test(tool), /carriageVerdict\(\{ carriage: via \?\? "none"/.test(tool), /outcome: verdict\.outcome/.test(tool)],
   [true, true, true]);
 check("#54 BOTH settle paths exist and name their observable: the echo branch settles \"echo\", the journalled-receipt path settles \"ack\"",
   [tool.includes('settle("echo")'), tool.includes('wait("ack")')], [true, true]);
-check("#54 the fire goes in-flight BEFORE the wait opens, so a receipt arriving mid-wait is journalled and can settle it",
-  [tool.indexOf("inflight.set(id,") < tool.indexOf("await waitEcho(id)")], [true]);
-check("#54 POSITIVE CONTROL that the order grep reads a real file: the wait call is present after the publish it follows",
-  [tool.indexOf("await publish(S.firedMessage") < tool.indexOf("await waitEcho(id)")], [true]);
+check("#54 the fire goes in-flight when published, so a receipt arriving mid-wait is journalled and can settle it",
+  [tool.indexOf("await publish(S.firedMessage") < tool.indexOf("inflight.set(id,")], [true]);
+// REWORK (#54, flash6's DEFECTS at 849100ad): the observable arms BEFORE the PUBACK wait, because a
+// prompt broker echoes back before its own ack resolves (measured ECHO 1579 ms vs PUBACK 1580 ms) —
+// the old order missed exactly those fires and called every prompt fire unconfirmed. The control below
+// reads the OPPOSITE answer if the arm moves back after the publish.
+check("#54 the carriage observable is armed BEFORE the PUBACK wait, so an echo that beats the acknowledgement is still seen",
+  [tool.indexOf("const carriage = waitEcho(id)") < tool.indexOf("await publish(S.firedMessage")], [true]);
+check("#54 POSITIVE CONTROL that the arm-order grep reads a real file: the publish is awaited after the arm, and the wait is collected after the publish",
+  [tool.indexOf("await publish(S.firedMessage") > tool.indexOf("const carriage = waitEcho(id)"),
+   tool.indexOf("const via = await carriage") > tool.indexOf("await publish(S.firedMessage")],
+  [true, true]);
 check("#54 NEGATIVE control: the ack arm's non-journalled paths cannot settle the wait — the settle sits after the sender checks",
   [tool.indexOf('wait("ack")') > tool.indexOf("const sender = nickFromAckTopic"),
    tool.indexOf('wait("ack")') > tool.indexOf("topicLeaf(o.by) !== sender")], [true, true]);

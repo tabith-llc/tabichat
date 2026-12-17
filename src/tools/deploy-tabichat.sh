@@ -125,7 +125,13 @@ case "$EXT" in
     # fact about a real mosquitto, and the paired cells (the loser stays dead across ≥ 2 reconnect
     # windows; a plain network drop still reconnects) cannot be produced by any stub. It exits 2 with
     # a loud NOT RUN where no broker door resolves, so a run that could not happen never reads green.
-    PHYSICAL+=(test_single_session_broker.ts)    ;;
+    PHYSICAL+=(test_single_session_broker.ts)
+    # #54 rework: the fire-vs-echo race, measured on the shipped daemon itself. It runs dispatch.mjs
+    # against the throwaway mosquitto twice — a granted leaf must read `sent` however echo and PUBACK
+    # race, and a routing-denied write (PUBACK yes, route nowhere) must stay `unconfirmed`, observed at
+    # the far side. No truth table can produce the ordering fact it exists for. Owner-scoped fixture,
+    # teardown on every path, so it is docker-dependent and stays out of GATES for the reason above.
+    PHYSICAL+=(test_dispatch_echo_broker.ts)    ;;
   fs-gate)
     FILES=(fsrules.ts index.ts)
     LOADCHECK=(index.ts)

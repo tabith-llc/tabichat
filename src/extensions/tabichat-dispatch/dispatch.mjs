@@ -147,7 +147,8 @@ if (TRANSPORT.mode === "refuse") {
 // flat (leg 1679). `MQTT_SENDER_TOPIC` is therefore read here, not assumed, and the answer is printed at
 // start so an operator sees the topic BEFORE the first fire rather than after the last missing line.
 const WRITE = S.writeTarget({ room, nick: dispatchNick, senderTopic: senderTopicEnabled(env) });
-// #54: the bounded window a fire's echo gets before its delivery row says `unconfirmed`.
+// #54: the bounded window a fire's echo gets before its delivery row says `unconfirmed`. The window
+// opens BEFORE the PUBACK wait (rework: a prompt broker can echo back before its own ack resolves).
 const ECHO_WAIT = S.echoWaitMs(env[S.ECHO_WAIT_ENV]);
 const parsed = readSchedule();
 if (!parsed.ok) {
@@ -305,16 +306,24 @@ const runTick = async () => {
     // follows is the transition spec §3 asks for — the fire reaches a terminal outcome, and `sent` appears
     // only when the broker answered the write.
     try {
-      await publish(S.firedMessage(e, v), e.to, id);
       // #54: PUBACK is not carriage. The fire is called `sent` only when this module's own
       // subscription echoed its id back, or a peer's receipt arrived, inside the window;
       // otherwise the row says `unconfirmed` and tells the reader to treat it as NOT delivered.
       // The denial path is not widened by this — the write is refused by the broker exactly as
-      // before; only the REPORT changed. The fire goes in-flight BEFORE the wait opens, so a
-      // receipt arriving mid-wait is journalled and settles the wait (an ack row may therefore
-      // precede the delivery row in the ledger; the attempt row still leads, write-first as law).
+      // before; only the REPORT changed. THE OBSERVABLE IS ARMED BEFORE THE PUBACK WAIT, not after:
+      // a prompt broker can echo the fire back before its own acknowledgement resolves (measured on
+      // the loopback fixture: echo 1579 ms against PUBACK 1580 ms), and a wait opened only once
+      // publish has returned misses exactly those fires. Arming first keeps both directions honest —
+      // `sent` still needs PUBACK AND a carriage observable, never either alone, and a routing-denied
+      // write is answered with a PUBACK but routed nowhere, so no echo ever returns for it and the row
+      // stays `unconfirmed`. A fire whose publish fails leaves the armed entry to clean itself up
+      // inside the same bounded window. The fire goes in-flight when published, so a receipt arriving
+      // mid-wait is journalled and settles the wait (an ack row may therefore precede the delivery
+      // row in the ledger; the attempt row still leads, write-first as law).
+      const carriage = waitEcho(id);
+      await publish(S.firedMessage(e, v), e.to, id);
       inflight.set(id, { job: e.id, slot: v.slot ?? "" });
-      const via = await waitEcho(id);
+      const via = await carriage;
       const verdict = S.carriageVerdict({ carriage: via ?? "none", waitMs: ECHO_WAIT, topic: WRITE.topic, id });
       ledgerAppend(
         S.deliveryRow(
