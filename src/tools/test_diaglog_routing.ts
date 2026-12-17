@@ -468,7 +468,10 @@ const indexSrc = read("index.ts");
   // TEN as of leg 1767, named: the eight this cell was written for, plus the two receipt-board
   // refusals in the ack site (no sender leaf; authorship conflict). Both record and present nothing,
   // which is what "quiet" means here, so the count moved and no site changed arm.
-  check(`the ten that stay quiet are still quiet, plus the helper's own record call (derived: ${quiet})`, quiet, 11);
+  // ELEVEN as of tabichat#40: the state-authority refusal in the inbound control branch joins the
+  // set — a payload naming another seat on someone else's topic leaf records nothing and says so.
+  // Same arm, named growth; an unattributed site would still land here as a number that moved.
+  check(`the quiet sites stay quiet, plus the helper's own record call (derived: ${quiet})`, quiet, 12);
   for (const k of LOSS_KINDS as readonly string[])
     check(`...and the kind ${k} is named at a call site`, indexSrc.includes(`noticeLost("${k}"`), true);
   const stripped = indexSrc.replace(/noticeLost\("/g, 'noticeRecordOnly("');
@@ -489,8 +492,11 @@ const indexSrc = read("index.ts");
   // error-level cell below pins at zero, so the census moved with the sanctioned sites, not around them.
   // 46 -> 44 at #44: the retired lead hold took its two prints with it (published / NOT published).
   // The census moves DOWN when sanctioned sites go away, and this comment is where that is written.
+  // 44 -> 48 at tabichat#40: the /state override door prints four times — not-in-room, refused shape,
+  // unusable topic leaf, and the published confirmation — warning/info level throughout; the error-level
+  // pin below stays at zero, so the census moved WITH the sanctioned sites, not around them.
   const ui = (indexSrc.match(/\.ui\.notify\(/g) ?? []).length;
-  check(`no new ui.notify site: the shipped file still holds ${ui} of them`, ui, 44);
+  check(`no new ui.notify site: the shipped file still holds ${ui} of them`, ui, 48);
   const errUi = (indexSrc.match(/\.ui\.notify\([^)\n]*"error"/g) ?? []).length;
   check(`...and none of them is an error-level print outside the entry (derived: ${errUi})`, errUi, 0);
 }
