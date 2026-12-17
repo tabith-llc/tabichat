@@ -561,16 +561,147 @@ export const renderPeers = (
   nowMs: number,
   self: string,
   staleAfterMs: number = PEER_STALE_AFTER_MS_DEFAULT,
+  states?: ReadonlyMap<string, StateSeen>,
 ): string[] => {
   const rank: Record<PeerState, number> = { online: 0, stale: 1, offline: 2 };
   return peers
     .filter(([nick]) => nick !== self)
     .map(([nick, seen]) => {
       const st = peerState(seen, nowMs, staleAfterMs);
-      return { nick, st, text: `${nick} ${st === "online" ? "online" : st} ${peerAge(seen, nowMs)}` };
+      // ADDITIVITY: without a states map the row is byte-identical to the pre-#40 face — a caller (or a
+      // test) that never heard of task state gets exactly today's board back.
+      const col = states ? ` ${renderStateColumn(st, states.get(nick), nowMs, staleAfterMs)}` : "";
+      return { nick, st, text: `${nick} ${st === "online" ? "online" : st} ${peerAge(seen, nowMs)}${col}` };
     })
     .sort((a, b) => rank[a.st] - rank[b.st] || a.nick.localeCompare(b.nick))
     .map((p) => `${p.st === "online" ? "*" : p.st === "stale" ? "?" : "-"} ${p.text}`);
+};
+
+/**
+ * tabichat#40 — the seat TASK STATE: what a seat is DOING, beside the liveness word.
+ *
+ * The set, in the order a reader meets it; docs/wire-format.md "Seat task state" is normative and each
+ * value states in one clause what the reader may do next:
+ *   working — this seat is running now; a line addressed to it queues behind its whole run.
+ *   waiting — this seat has stopped for an input; detail names the seat it needs. Answering that seat ends it.
+ *   idle    — this seat's turn ended; it hears but owes nothing until the next dispatch.
+ *   blocked — this seat stopped and reported; detail names the blocker. Resolve the blocker first.
+ * The absence form renders `state=none`: the seat never declared. Read it as NO CLAIM, never as idle.
+ *
+ * The record rides the seat's OWN sender level of the control topic family (`_ctl/<nick>/state`), retained
+ * per seat like the ack board, so a late joiner and a cold script are handed the current value at
+ * subscribe time. Its guarantees are the presence beat's, reused not reinvented: stamped by the publisher,
+ * ranked by `peerRecordWins`, aged by `peerState` — and a seat whose presence is not live NEVER shows its
+ * last state: a dropped connection mid-task reads `stale`, not the value it left behind. Authorship is the
+ * topic leaf (the same F-1765-c rule the receipt board follows): a payload naming another seat on someone
+ * else's leaf is refused loudly and recorded nowhere.
+ */
+export const TASK_STATES = ["working", "waiting", "idle", "blocked"] as const;
+export type TaskStateName = (typeof TASK_STATES)[number];
+
+export interface SeatTaskState {
+  kind: "state";
+  nick: string;
+  state: TaskStateName;
+  /** waiting: the seat whose input is needed. blocked: the blocker's name. Absent otherwise. */
+  detail?: string;
+  /** a waiting named a seat THIS READER heard no beat from: labelled, never held silently. */
+  detailUnheard?: boolean;
+  ts: number;
+}
+
+/** True for a well-formed state payload; anything else on the control topic keeps its old reading. */
+export const isSeatTaskState = (o: unknown): o is SeatTaskState => {
+  const r = o as Partial<SeatTaskState> | null;
+  return !!r && r.kind === "state" && typeof r.nick === "string" && r.nick !== ""
+    && TASK_STATES.includes(r.state as TaskStateName)
+    && typeof r.ts === "number" && Number.isFinite(r.ts)
+    && (r.detail === undefined || typeof r.detail === "string")
+    && (r.detailUnheard === undefined || typeof r.detailUnheard === "boolean");
+};
+
+/** The retained per-seat record under the writer's OWN sender level. An unusable leaf yields "": refuse,
+ *  do not misroute (the `msgTopic` law — a trailing separator aims at nowhere anyone reads). */
+export const stateTopic = (room: string, nick: string): string => {
+  const who = topicLeaf(nick);
+  return who ? `${controlTopic(room)}/${who}/state` : "";
+};
+
+/** The sender a `_ctl/<sender>/state` topic asserts, or "" when the topic is not of that shape. The read
+ *  half of `stateTopic`, in the same pair the receipt board ships (`ackTopic`/`nickFromAckTopic`). A flat
+ *  `_ctl` publish attests nothing about a seat's state and yields "" here, exactly as it does for receipts. */
+export const nickFromStateTopic = (topic: string, room: string): string => {
+  const pre = `${controlTopic(room)}/`;
+  if (!topic.startsWith(pre)) return "";
+  const parts = topic.slice(pre.length).split("/");
+  // exactly <sender>/state — two levels, and the sender narrowed into the reader's own grammar
+  const who = parts.length === 2 && parts[1] === "state" ? parts[0] : "";
+  return who && who === topicLeaf(who) ? who : "";
+};
+
+/** Stored per nick: `status` carries the state word, `ts` the publisher's stamp — the SAME shape
+ *  `peerRecordWins` and `peerState` already rank and age, so the guarantee machinery is shared, not copied. */
+export interface StateSeen extends PeerSeen {
+  detail?: string;
+  detailUnheard?: boolean;
+}
+
+/** The shape verdict for the one-line manual override `/state <word> [detail…]`. waiting and blocked must
+ *  name something: a state with no name would hold silently, which is the fault this row exists to close.
+ *  A FLAT shape, not a discriminated union: the scoped typecheck face on this estate does not narrow
+ *  these unions (the shipped files carry that class as approved entries), and growing the known-noise
+ *  count by one is a delta nobody asked for. `ok` decides; `why` explains a refusal; `state`/`detail`
+ *  carry the value once `ok` is true. */
+export interface ManualStateVerdict {
+  ok: boolean;
+  state?: TaskStateName;
+  detail?: string;
+  why?: string;
+}
+export const manualStateVerdict = (args: string): ManualStateVerdict => {
+  const words = (args ?? "").trim().split(/\s+/).filter(Boolean);
+  const w = (words[0] ?? "").toLowerCase();
+  if (!TASK_STATES.includes(w as TaskStateName))
+    return { ok: false, why: `"${words[0] ?? ""}" is not a task state — the set is ${TASK_STATES.join(" / ")}` };
+  const state = w as TaskStateName;
+  const detail = words.slice(1).join(" ");
+  if ((state === "waiting" || state === "blocked") && !detail)
+    return {
+      ok: false,
+      why: `${state} must name ${state === "waiting" ? "the seat it waits on" : "its blocker"} — an unnamed ${state} would hold silently`,
+    };
+  return { ok: true, state, ...(detail ? { detail } : {}) };
+};
+
+/** True when a named seat is one this reader can vouch for: itself, or a nick it has heard a beat from. */
+export const seatKnown = (name: string, heard: readonly string[], self: string): boolean => {
+  const want = (name ?? "").trim().toLowerCase();
+  if (!want) return false;
+  return want === (self ?? "").toLowerCase() || heard.some((h) => (h ?? "").toLowerCase() === want);
+};
+
+/**
+ * The `state=` token one peers row carries. Rules, in order — the first that fires decides:
+ *  1. no record ever heard → `state=none` (no claim, never idle);
+ *  2. the seat's PRESENCE is not online → `state=stale`, even over a fresh retained record: a broker
+ *     connection dropped mid-task must never read as the last state it left behind (acceptance);
+ *  3. the record's own stamp is aged or unrankable → `state=stale` (the same ranking `peerState` gives a beat);
+ *  4. otherwise the value, with its detail in parentheses; an unheard waiting names is labelled
+ *     `, no beat heard` inside the token — labelled, never held silently.
+ */
+export const renderStateColumn = (
+  presenceSt: PeerState,
+  seenState: StateSeen | undefined,
+  nowMs: number,
+  staleAfterMs: number = PEER_STALE_AFTER_MS_DEFAULT,
+): string => {
+  if (!seenState) return "state=none";
+  if (presenceSt !== "online") return "state=stale";
+  if (peerState(seenState, nowMs, staleAfterMs) !== "online") return "state=stale";
+  const d = seenState.detail
+    ? seenState.detailUnheard ? `${seenState.detail}, no beat heard` : seenState.detail
+    : "";
+  return `state=${seenState.status}${d ? `(${d})` : ""}`;
 };
 
 /**
@@ -587,9 +718,10 @@ export const renderPeersBoard = (
   nowMs: number,
   self: string,
   room: string,
+  states?: ReadonlyMap<string, StateSeen>,
   staleAfterMs: number = PEER_STALE_AFTER_MS_DEFAULT,
 ): string => {
-  const rows = renderPeers(peers, nowMs, self, staleAfterMs);
+  const rows = renderPeers(peers, nowMs, self, staleAfterMs, states);
   const heard = peers.filter(([nick, seen]) => nick !== self && seen.ts > 0).length;
   return [
     rows.length ? rows.join("\n") : `no other peer heard of in ${room}`,

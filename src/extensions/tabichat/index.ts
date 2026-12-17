@@ -6,7 +6,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdir
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext, } from "@earendil-works/pi-coding-agent";
 import mqtt from "mqtt";
-import { recipientField, receives } from "./mention.ts";
+import { recipientField, receives, ALL_LANES } from "./mention.ts";
 import { ackAuthorVerdict } from "./ackauth.ts";
 // transport security: the TLS/plaintext decision, the URL redaction, and the shape-(B) write gate.
 // Pure module (tlsopts.ts), no broker and no fs inside it, so both truth-table halves are checkable
@@ -220,6 +220,13 @@ import {
   presenceTopic,
   presenceWild,
   peerRecordWins,
+  isSeatTaskState,
+  stateTopic,
+  nickFromStateTopic,
+  manualStateVerdict,
+  seatKnown,
+  type StateSeen,
+  type TaskStateName,
   queryAcks,
   recordAck,
   renderAck,
@@ -1174,6 +1181,25 @@ export default function (pi: ExtensionAPI) {
         // no new state about delivery — it hands the existing answer to the one caller that was
         // invented without it.
         const delivery = await awaitDelivery(topicUsed, id);
+        // tabichat#40 — two more boundaries the extension already knows, both read off THIS post:
+        // a stop-and-report names its blocker (root §3's word opens the report), and a post addressed
+        // to exactly one other seat waits on that seat until this seat's next turn start. A multi-seat
+        // or whole-room address is not "one seat's answer" and sets nothing; the broadcast token is
+        // excluded by name, not by guesswork.
+        const stopAt = /^\s*STOP\b/i.exec(authorText);
+        if (stopAt) {
+          const rest = authorText
+            .slice(stopAt.index + stopAt[0].length)
+            .split("\n")[0]
+            .replace(/^[\s:—-]+/, "")
+            .slice(0, 120)
+            .trim();
+          publishSeatState("blocked", rest || undefined);
+        } else {
+          const singles = to.split(",").map((s) => s.trim()).filter(Boolean);
+          if (singles.length === 1 && singles[0].toLowerCase() !== ALL_LANES && singles[0].toLowerCase() !== nick.toLowerCase())
+            publishSeatState("waiting", singles[0]);
+        }
         return {
           content: [
             {
@@ -1202,9 +1228,11 @@ export default function (pi: ExtensionAPI) {
         + `inbox that does not hold a message means it never arrived at this lane: before you say `
         + `anyone re-sent, ignored or lost anything, quote this scope. scope "acks" shows delivery receipts from `
         + `the control topic — proof a named lane RECEIVED a given message id, which is how you `
-        + `tell "ignored" from "never arrived"; receipts are also retained per message id, so a lane that starts later still sees the ones that flew before it woke up, and id= (optionally <id>|<nick>) plus since_min= ask about one dispatch. scope "peers" lists the presence beats ` 
-        + `THIS seat has heard per nick — online, stale (no beat lately, or a beat this clock cannot rank) ` 
-        + `or offline (a beat said so) — with the age it measured by. It is not a process check and it is ` 
+        + `tell "ignored" from "never arrived"; receipts are also retained per message id, so a lane that starts later still sees the ones that flew before it woke up, and id= (optionally <id>|<nick>) plus since_min= ask about one dispatch. scope "peers" lists the presence beats `
+        + `THIS seat has heard per nick — online, stale (no beat lately, or a beat this clock cannot rank) `
+        + `or offline (a beat said so) — with the age it measured by, and each seat's TASK STATE beside it `
+        + `(working / waiting / idle / blocked, #40 — a state reads stale whenever the beat does, so a dropped `
+        + `connection never shows its last value). It is not a process check and it is `
         + `not a census of the room: a seat that has heard no beat prints no row, and an absent row is not ` 
         + `a gone seat. Read-only: publishes nothing.`,
       parameters: Type.Object({
@@ -1255,7 +1283,7 @@ export default function (pi: ExtensionAPI) {
           // the board, not the bare rows: this scope is the one a seat acts on, so it travels with
           // the sentence naming what was measured
           return {
-            content: [{ type: "text", text: renderPeersBoard([...peers.entries()], Date.now(), nick, room) }],
+            content: [{ type: "text", text: renderPeersBoard([...peers.entries()], Date.now(), nick, room, seatStates) }],
           };
         }
         if (scope === "acks") {
@@ -1974,6 +2002,35 @@ export default function (pi: ExtensionAPI) {
     if (!peerRecordWins(peers.get(who), incoming)) return;
     peers.set(who, incoming);
   };
+  // tabichat#40 — per-nick task states heard on the control topic family, in the SAME shape the presence
+  // records use, so `peerRecordWins` ranks them and `peerState` ages them without a second machinery.
+  const seatStates = new Map<string, StateSeen>();
+  /**
+   * Publish THIS seat's task state on its own retained record (`_ctl/<nick>/state`). Auto-set at the
+   * boundaries the harness already knows (turn start working, settle idle, one-seat post waiting, STOP
+   * report blocked) plus the one-line `/state` override; every path lands here, so the labelling rule for
+   * an unheard waiting names is ONE rule, not four. A seat this reader has heard no beat from is LABELED
+   * (`detailUnheard`), never refused silently and never presented as vouched.
+   */
+  const publishSeatState = (state: TaskStateName, detail?: string) => {
+    let unheard = false;
+    if (state === "waiting" && detail && !seatKnown(detail, [...peers.keys()], nick)) unheard = true;
+    const ts = Date.now();
+    const rec: StateSeen = { status: state, ts, ...(detail ? { detail } : {}), ...(unheard ? { detailUnheard: true } : {}) };
+    // our own record: rank it like any other, so a late replay of an older copy cannot roll us back
+    if (peerRecordWins(seatStates.get(nick), rec)) seatStates.set(nick, rec);
+    if (!client || !room) return;
+    const t = stateTopic(room, nick);
+    // an unusable nick leaf aims nowhere anyone reads: refuse rather than misroute (the msgTopic law).
+    // Nicks are stamped by the harness, so this arm is a guard, not a path — said once in a comment, not
+    // notified per turn boundary, which would be noise the room never asked for.
+    if (!t) return;
+    client.publish(
+      t,
+      JSON.stringify({ kind: "state", nick, state, ...(detail ? { detail } : {}), ...(unheard ? { detailUnheard: true } : {}), ts }),
+      { retain: true },
+    );
+  };
   // ids already taken into the buffer: one message must read as ONE line however
   // many times it arrives - stacked handlers, retained replay, or a redelivery after a reconnect
   let seenRoomIds: string[] = [];
@@ -2512,6 +2569,27 @@ export default function (pi: ExtensionAPI) {
           takeAdmin(msg, liveCtx());
           return;
         }
+        // tabichat#40 — a seat's task-state record rides the control topic family too. Checked BEFORE the
+        // ack gate below, which would otherwise swallow it whole (kind "state" carries no ack shape, so
+        // isAck() would return false and the record would vanish silently). Authorship is the TOPIC LEAF,
+        // the same F-1765-c rule the receipt board follows: a payload naming another seat on someone else's
+        // leaf is refused LOUD and recorded nowhere.
+        if (isSeatTaskState(msg)) {
+          const leafNick = nickFromStateTopic(topic, room);
+          if (!leafNick) return; // flat _ctl or any other shape attests nothing about a seat's state
+          if (leafNick !== msg.nick) {
+            notice("record-only", `[tabichat][state] record dropped: topic ${topic} names "${leafNick}" but the payload names "${msg.nick}". Nothing was recorded.`);
+            return;
+          }
+          const incoming: StateSeen = {
+            status: msg.state,
+            ts: typeof msg.ts === "number" ? msg.ts : Date.now(),
+            ...(typeof msg.detail === "string" && msg.detail ? { detail: msg.detail } : {}),
+            ...(msg.detailUnheard === true ? { detailUnheard: true } : {}),
+          };
+          if (peerRecordWins(seatStates.get(leafNick), incoming)) seatStates.set(leafNick, incoming);
+          return;
+        }
         // A lane-admin OUTCOME (laneadmin.ts:ADMIN_RESULT_KIND) is machinery the requester waits
         // on, not something a third lane acts on: it fails isLaneAdmin() above and isAck() below,
         // so it is dropped here on purpose. Only the publisher ever reads that topic.
@@ -2820,6 +2898,9 @@ export default function (pi: ExtensionAPI) {
     // iid 29 — the turn's publish budget starts here, so a publish that belongs to an earlier turn
     // (or to a between-turn advisory) cannot answer for this one.
     publishedThisTurn = 0;
+    // tabichat#40 — the run begins here (OPTION B's own words above), so THIS seat is working from here
+    // until it settles. Auto-set at the boundary the harness already knows; no lane remembers to type it.
+    publishSeatState("working");
   });
 
   // OPTION B drain, COALESCED (the fix asked for: "build held-flush"). `agent_settled` is the event
@@ -2879,6 +2960,10 @@ export default function (pi: ExtensionAPI) {
     // the lane is no longer running, so the next mention is a turn, not a hold. Cleared BEFORE the
     // early return below: a settle with nothing held must still end the run state.
     runActive = false;
+    // tabichat#40 — pi's own queue is empty here: the turn ended, this seat owes nothing until the next
+    // dispatch or mention. Idle says exactly that and nothing more; it is not a claim of aliveness
+    // (the presence beat beside it carries that) and never reads as gone.
+    publishSeatState("idle");
     // The loss tell (iid 11 piece 5) is measured BEFORE the plan, so it takes room out of the same
     // budget instead of adding to the turn: a held line that no longer fits stays held — cut by
     // nothing, dropped by nothing.
@@ -3312,7 +3397,34 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify("[tabichat] not in a room — start pi with --tabichat --room <name>", "warning");
         return;
       }
-      ctx.ui.notify(`[tabichat] peers in ${room}:\n${renderPeersBoard([...peers.entries()], Date.now(), nick, room)}`, "info");
+      ctx.ui.notify(`[tabichat] peers in ${room}:\n${renderPeersBoard([...peers.entries()], Date.now(), nick, room, seatStates)}`, "info");
+    },
+  });
+
+  // tabichat#40 — the ONE-LINE manual override. The auto-set at harness boundaries is the normal path;
+  // this exists for the moments a lane needs to say what the boundaries cannot see, and for a human
+  // watching the room. Refusals name their reason; an unnamed waiting/blocked never holds silently.
+  pi.registerCommand("state", {
+    description:
+      "this seat's task state (#40), one line: /state working | /state idle | /state waiting <seat> | /state blocked <blocker>. "
+      + "Auto-set at turn start/end, one-seat posts and STOP reports otherwise — the override corrects, it does not replace.",
+    handler: async (_args, ctx) => {
+      if (!room) {
+        ctx.ui.notify("[tabichat][state] not in a room — start pi with --tabichat --room <name>", "warning");
+        return;
+      }
+      const v = manualStateVerdict(typeof _args === "string" ? _args : String(_args ?? ""));
+      if (!v.ok || !v.state) {
+        ctx.ui.notify(`[tabichat][state] refused: ${v.why ?? "no reason recorded"}`, "warning");
+        return;
+      }
+      const t = stateTopic(room, nick);
+      if (!t) {
+        ctx.ui.notify("[tabichat][state] refused: this nick has no topic-leaf-safe form, so the record would aim nowhere — nothing was published", "warning");
+        return;
+      }
+      publishSeatState(v.state, v.detail);
+      ctx.ui.notify(`[tabichat][state] published ${v.state}${v.detail ? ` (${v.detail})` : ""} on ${t}`, "info");
     },
   });
 
