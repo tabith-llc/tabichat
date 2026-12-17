@@ -23,6 +23,12 @@ const stubDir = mkdtempSync(join(tmpdir(), "extver-stubs-"));
 writeFileSync(join(stubDir, "mqtt.ts"), "export default { connect() { return { on() {}, publish() {}, subscribe() {}, end() {} }; } };\n");
 writeFileSync(join(stubDir, "pi-ai.ts"), "const T = new Proxy(function () {}, { get: () => T, apply: () => ({ type: \"object\" }) });\nexport const Type = T;\n");
 writeFileSync(join(stubDir, "pi-ca.ts"), "export const defineTool = (t) => t;\nexport const isToolCallEventType = () => false;\n");
+// SINKS FIRST (test_sink_guard.ts G3): this file LOADS the shipped entry, so both durable sinks are
+// pointed at private scratch BEFORE the mount. The deploy runner arms scratch sinks for the whole loop,
+// but a cell run alone must provision itself — otherwise its own walk writes the box-shared files.
+const sinkDir = mkdtempSync(join(tmpdir(), "extver-sinks-"));
+process.env.MQTT_DIAG_LOG = join(sinkDir, "diag.log");
+process.env.MQTT_EXIT_LOG = join(sinkDir, "lane-exits.log");
 plugin({
   name: "ext-version-externals",
   setup(b) {
@@ -99,8 +105,10 @@ check("each cause has words", texts.every((t) => typeof t === "string" && t.leng
 check("cause sentences are distinct", new Set(texts).size, texts.length);
 check("no cause text pretends to be a version", texts.every((t) => !/^v?\d/.test(t.trim())), true);
 
-if (failed > 0) {
-  console.log(`FAIL ${failed} cell(s)`);
-  process.exit(1);
-}
-console.log("all cells ok");
+// Verdict carriage: `process.exitCode`, never a top-level `process.exit()` — that is the rule
+// test_exit_class.ts exists to hold (a top-level exit kills every later file of a combined run, and
+// truncates a red run's own report). Setting the code keeps the teeth: this file run alone still
+// exits 1 on any FAIL, and the deploy loop's `|| die` still dies on it.
+if (failed > 0) console.log(`FAIL ${failed} cell(s)`);
+else console.log("all cells ok");
+process.exitCode = failed === 0 ? 0 : 1;

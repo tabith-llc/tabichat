@@ -109,6 +109,14 @@ case "$EXT" in
     # Registered here beside the array it belongs to, and appended rather than folded into the literal:
     # `test_deploy_closure.ts` reads that line by exact text and prints how many names it finds there.
     GATES+=(test_ack_author_leaf.ts)
+    # The version reader's truth table joins the same arm by the lead's word on the gate-list question
+    # (dispatch wren-23-076c61, verbatim: "MY WORD on the gate-list question: YES, register
+    # test_ext_version.ts into the deploy arm's run array — additive, the feature earns its cells").
+    # It LOADS index.ts through the stub-plugin form like test_renewal_realm.ts does, so it belongs to
+    # this arm and not to the repo-level appends below; appended with += because the literal line above
+    # is read by exact text in test_deploy_closure.ts, and registration must not re-aim a pinned line.
+    # Its verdict carriage is process.exitCode, never a top-level process.exit (test_exit_class.ts).
+    GATES+=(test_ext_version.ts)
     # NOT deploy gates, on purpose: these need docker and an image, and a deploy gate that depends on
     # host tooling is a gate that fails for reasons unrelated to the code (the same lesson that put
     # `env -u MQTT_LEAD_NICK` below). They are PHYSICAL checks, and this array is now READ, not just
