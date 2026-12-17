@@ -37,6 +37,7 @@ const {
   resumePath,
   resumeWritten,
   freshSessionDue,
+  printedAdvisoryVerdict,
   // iid 17 — the payload and leg bar
   currentLeg,
   LEG_ENV,
@@ -479,6 +480,63 @@ check("and the payload bar is a SEPARATE bar, so the byte floor still bites on i
   const censusNote = handoffDoorNote(censusPick.picked, censusPick.reason, bootPath);
   const censusGiveUp = giveUpLine(NICK, 15, 15, bootPath);
   check("AC6 the door names the earlier boot; the notice names this boot's absent path", censusNote.includes("01a21f0d") && censusGiveUp.includes(bootPath) && !censusGiveUp.includes("01a21f0d"), true);
+}
+
+// ─── tabichat#34 — the printed verdict is a function of the values printed beside it ───────────
+// The defect (ticket §1, reproduced at base 90b35eb with the shipped pair): two consecutive prints on
+// one declared window gave OPPOSITE verdicts as tokens rose — 404,884 printing DUE and 409,642
+// printing not-due, both above the stated absolute face — because the latched pair takes re-warn
+// HISTORY into the verdict. These cells pin the primitive that has no history parameter: same
+// inputs, same verdict, always, and a reader holding only the printed line can re-derive it (AC3).
+{
+  const W = 1_000_000; // the ticket's declared window
+  const WARN = 45; // the ticket's stated percent threshold
+  const TOKS = 400_000; // the ticket's stated absolute face
+  const V = (tokens: number, percent: number) =>
+    printedAdvisoryVerdict({ tokens, percent, contextWindow: W, warnPct: WARN, thresholdTokens: TOKS });
+
+  // AC5 regression cell #1: the reproduced five-print sequence is IMPOSSIBLE under the primitive.
+  // The §1 pattern ends in an inversion (DUE at 404,884 then not-due at 409,642); here every sample
+  // at or over the printed floor answers DUE, so the inversion the log showed cannot be produced.
+  const seq = [343_528, 391_095, 404_884, 409_642, 417_373].map((t) => V(t, Math.floor((t / W) * 100)));
+  check("#34 AC5: the §1 inversion is impossible — verdicts follow the samples monotonically",
+    seq.map((v) => v.due), [false, false, true, true, true]);
+  check("#34 AC5: and the inversion PAIR itself — higher tokens, opposite verdict — is asserted impossible by name",
+    [seq[2].due && !seq[3].due, seq[3].due === seq[2].due], [false, true]);
+
+  // AC5 regression cell #2 / AC2: the MONOTONIC pair stays required behaviour — lower count not due,
+  // higher count over the same printed floor DUE. The defect is the inversion, not the band.
+  check("#34 AC2: the monotonic pair still fires — 391,095 not due, 404,884 due on the same printed line shape",
+    [V(391_095, 39).due, V(404_884, 40).due], [false, true]);
+
+  // Boundary enumeration (the spec's four cases), each pinned to its outcome:
+  check("#34 boundary: exactly AT the printed absolute floor is due", V(ctxEffectiveFloor(W, TOKS, WARN), 40).due, true);
+  check("#34 boundary: one token BELOW the floor is not due", V(ctxEffectiveFloor(W, TOKS, WARN) - 1, 39).due, false);
+  check("#34 boundary: one token ABOVE the floor is due", V(ctxEffectiveFloor(W, TOKS, WARN) + 1, 40).due, true);
+  check("#34 boundary: percent exactly at the printed threshold is due via the PERCENT rule",
+    V(1, WARN).trigger, "percent");
+  check("#34 boundary: one point below the percent threshold with tokens below the floor is NOT due",
+    V(1, WARN - 1).due, false);
+
+  // AC3 determinism: called twice on one input, the verdict is the same object shape — there is no
+  // state to disagree with, which is the whole point of removing the history parameters.
+  check("#34 AC3: same inputs twice, same verdict — no hidden state exists to diverge",
+    JSON.stringify(V(404_884, 40)), JSON.stringify(V(404_884, 40)));
+
+  // AC4 construction half: a verdict is computed against the WINDOW PRINTED WITH IT. Two faces that
+  // disagree about the window produce their own verdicts from their own printed numbers — the
+  // primitive reads the window ONLY from its input, never from module state.
+  const narrow = printedAdvisoryVerdict({ tokens: 395_000, percent: 40, contextWindow: 977_000, warnPct: WARN, thresholdTokens: 300_000 });
+  const wide = printedAdvisoryVerdict({ tokens: 395_000, percent: 40, contextWindow: W, warnPct: WARN, thresholdTokens: 300_000 });
+  check("#34 AC4: 395,000 tokens is due against a 977k printed floor (390,800) and NOT due against a 1,000,000 printed floor (400,000)",
+    [ctxEffectiveFloor(977_000, 300_000, WARN), ctxEffectiveFloor(W, 300_000, WARN), narrow.due, wide.due],
+    [390_800, 400_000, true, false]);
+
+  // Unknown is not due, on either rule — mirrored from both shipped guards.
+  check("#34 unknown tokens are not due, and an unknown percent does not blur the trigger",
+    [printedAdvisoryVerdict({ tokens: null, percent: null, contextWindow: W, warnPct: WARN, thresholdTokens: TOKS }).due,
+     printedAdvisoryVerdict({ tokens: 500_000, percent: null, contextWindow: W, warnPct: WARN, thresholdTokens: TOKS }).trigger],
+    [false, "tokens"]);
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nall checks pass");
