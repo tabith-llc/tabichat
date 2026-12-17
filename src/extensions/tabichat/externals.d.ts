@@ -17,7 +17,7 @@
  * makes those "namespace has no exported member" — noise, not signal.
  */
 declare module "node:fs" {
-  export function readFileSync(p: string, enc?: string): string;
+  export function readFileSync(p: string | URL, enc?: string): string;
   export function appendFileSync(p: string, data: string): void;
   export function writeFileSync(p: string, data: string, opts?: { mode?: number }): void;
   export function mkdirSync(p: string, o?: { recursive?: boolean; mode?: number }): void;
