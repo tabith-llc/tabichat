@@ -270,7 +270,7 @@ async function probe(phase: "phase1" | "phase2") {
       [kBusy.length, kBusy.map(ackWatchKey)], [1, [kC]]);
     const kExp = expireAcks(kBusy, Date.now() + 10_000, 3000);
     check("watch …the sweep ages it out, recorded under its OWN key, and the waiter's answer is UNCONFIRMED",
-      [kExp.lost.map(ackWatchKey), deliveryVerdict(kC, kExp.live, new Set(kExp.lost.map(ackWatchKey)))],
+      [kExp.lost.map(ackWatchKey), deliveryVerdict(kC, kExp.live, new Set(kExp.lost.map(ackWatchKey)), new Set([kC]))],
       [[kC], "unconfirmed"]);
     check("watch and the alarm still NAMES the lost publish's topic, so an operator can tie it to the post they just made",
       ackLostLine(kExp.lost, Date.now() + 10_000).includes(kFlat), true);
@@ -326,7 +326,7 @@ async function probe(phase: "phase1" | "phase2") {
     }
     const kSwExp = expireAcks(kSwList, Date.now() + 10_000, 3000);
     check("watch PHASE2 the refused write stays watched through EVERY inbound frame, ages out, and answers UNCONFIRMED",
-      [kSwList.length, kSwExp.lost.map(ackWatchKey), deliveryVerdict(kSw, kSwExp.live, new Set(kSwExp.lost.map(ackWatchKey)))],
+      [kSwList.length, kSwExp.lost.map(ackWatchKey), deliveryVerdict(kSw, kSwExp.live, new Set(kSwExp.lost.map(ackWatchKey)), new Set([kSw]))],
       [1, [kSw], "unconfirmed"]);
     let list = watched;
     for (const t of obs.self) list = settleAck(list, t).pending;
@@ -406,11 +406,16 @@ async function probe(phase: "phase1" | "phase2") {
   }
   const claimExp = expireAcks(claimList, Date.now() + 10_000, 3000);
   const claimLostKeys = new Set(claimExp.lost.map(ackWatchKey));
+  // tabichat#62: the registration record for this fixture — every id below was handed to watchAck when
+  // its write left, which is what the shipped caller does before any question. Keys are added as the
+  // readings ask about them, so a reading can only be confirmed off a key this block actually registered.
+  const claimRegistered = new Set<string>();
   console.log(`\n== ${phase}: the fourteen readings, one per site per arm ==`);
   for (const arm of siteArms) {
     for (const [label, topic] of [["GRANTED", grantedTopic], ["REFUSED", refusedTopic]] as const) {
       const wantId = `${arm.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-${label === "GRANTED" ? "g" : "r"}`;
-      const state = deliveryVerdict(ackWatchKey({ topic, id: wantId }), claimExp.live, claimLostKeys);
+      claimRegistered.add(wantId);
+      const state = deliveryVerdict(ackWatchKey({ topic, id: wantId }), claimExp.live, claimLostKeys, claimRegistered);
       const clause = deliveryClause({ state: state === "watching" ? "unconfirmed" : state, waitedMs: 3000 }, 3000);
       // One line per reading, and it names the site, the arm, the verdict and the sentence's head. This
       // is the pasteable form the row asks for: a reader can see all fourteen without re-running.
@@ -419,24 +424,24 @@ async function probe(phase: "phase1" | "phase2") {
         claimLostKeys.has(wantId) || !claimExp.live.some((x) => ackWatchKey(x) === wantId), true);
     }
   }
-  const refusedReadings = siteArms.map((a) =>
-    deliveryVerdict(ackWatchKey({ topic: refusedTopic, id: `${a.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-r` }),
-      claimExp.live, claimLostKeys));
-  const grantedReadings = siteArms.map((a) =>
-    deliveryVerdict(ackWatchKey({ topic: grantedTopic, id: `${a.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-g` }),
-      claimExp.live, claimLostKeys));
+  const refusedKeys = siteArms.map((a) => ackWatchKey({ topic: refusedTopic, id: `${a.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-r` }));
+  const grantedKeys = siteArms.map((a) => ackWatchKey({ topic: grantedTopic, id: `${a.site.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${phase}-g` }));
+  for (const kk of [...refusedKeys, ...grantedKeys]) claimRegistered.add(kk);
+  const refusedReadings = refusedKeys.map((kk) => deliveryVerdict(kk, claimExp.live, claimLostKeys, claimRegistered));
+  const grantedReadings = grantedKeys.map((kk) => deliveryVerdict(kk, claimExp.live, claimLostKeys, claimRegistered));
   check(`${phase}: ALL SEVEN refused-arm readings say unconfirmed — none may read as carried`,
     refusedReadings.filter((v) => v !== "unconfirmed").length, 0);
   check(`${phase}: ALL SEVEN granted-arm readings say confirmed — the pessimistic half did not swallow truth`,
     grantedReadings.filter((v) => v !== "confirmed").length, 0);
-  // THE DEFECT ITSELF, executed: an empty id degenerates to the topic, matches nothing, and the old
-  // caller read that as success. Pinned so the degenerate key can never be mistaken for a verdict again.
+  // THE DEFECT ITSELF, executed: an empty id degenerates to the topic, matches nothing. Since #62 that
+  // unmatched non-empty key REFUSES instead of reading confirmed off a registry holding ids — the pin
+  // now holds the hardened truth, so even a caller that broke the id rule could not buy a success word.
   const degenerate = ackWatchKey({ topic: grantedTopic, id: "" });
   check(`${phase} NEGATIVE: an empty id still degenerates to the TOPIC (the primitive is unchanged, so the caller must not hand it one)`,
     degenerate, grantedTopic);
-  check(`${phase} NEGATIVE: and that degenerate key answers CONFIRMED off a registry holding ids — which is exactly why no caller may pass ""`,
-    deliveryVerdict(degenerate, [...claimExp.live, ...claimExp.lost].map((x) => ({ topic: x.topic, id: x.id, kind: x.kind, ts: x.ts })), new Set()),
-    "confirmed");
+  check(`${phase} NEGATIVE (#62): and that degenerate key now answers UNCONFIRMED — an unmatched key refuses regardless of shape`,
+    deliveryVerdict(degenerate, [...claimExp.live, ...claimExp.lost].map((x) => ({ topic: x.topic, id: x.id, kind: x.kind, ts: x.ts })), new Set(), claimRegistered),
+    "unconfirmed");
 
   const genText = phase === "phase2" ? readFileSync(join(DIR, "pki/acl-generated.conf"), "utf8") : "";
   pub.end(true);
@@ -510,7 +515,7 @@ async function probe(phase: "phase1" | "phase2") {
     const wrongSettle = watchAck([], `chat/${p1.room}`, "room line", Date.now() - 9000, "plant-id").pending;
     const topicSettled = settleAck(wrongSettle, `chat/${p1.room}`).pending;
     check("PLANT: settling an id-keyed watch by TOPIC removes NOTHING, so every write ages out and both arms read unconfirmed",
-      [topicSettled.length, deliveryVerdict(ackWatchKey({ topic: `chat/${p1.room}`, id: "plant-id" }), topicSettled, new Set())],
+      [topicSettled.length, deliveryVerdict(ackWatchKey({ topic: `chat/${p1.room}`, id: "plant-id" }), topicSettled, new Set(), new Set(["plant-id"]))],
       [1, "watching"]);
   }
 

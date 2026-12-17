@@ -1356,18 +1356,36 @@ check("NEGATIVE: against the empty list, that same duplicate id still settles no
 
 // The three faces the waiter can answer from, decided in one pure function so a cell can drive all
 // three without a socket: still watched, echoed-and-gone, recorded-as-a-miss.
-const k21Watched = deliveryVerdict(K21_A, k21p1.pending, new Set<string>());
+const k21Watched = deliveryVerdict(K21_A, k21p1.pending, new Set<string>(), new Set([K21_A]));
 check("verdict: still watched = no answer yet, and the waiter keeps waiting rather than guessing",
   k21Watched, "watching");
 check("verdict NEGATIVE: a foreign id cannot remove MY entry, so my key is still watched when it arrives",
-  deliveryVerdict(K21_A, settleAck(k21p1.pending, K21_PEER).pending, new Set<string>()), "watching");
+  deliveryVerdict(K21_A, settleAck(k21p1.pending, K21_PEER).pending, new Set<string>(), new Set([K21_A])), "watching");
 const k21Gone = settleAck(k21p1.pending, K21_A).pending;
 check("verdict: gone with no miss recorded = confirmed, and after the id key that is ONLY reachable by my own echo",
-  deliveryVerdict(K21_A, k21Gone, new Set<string>()), "confirmed");
+  deliveryVerdict(K21_A, k21Gone, new Set<string>(), new Set([K21_A])), "confirmed");
 check("verdict: a publish the sweep aged out, or the cap evicted, is recorded and answers UNCONFIRMED",
-  deliveryVerdict(K21_A, k21Gone, new Set([K21_A])), "unconfirmed");
+  deliveryVerdict(K21_A, k21Gone, new Set([K21_A]), new Set([K21_A])), "unconfirmed");
 check("verdict NEGATIVE: a blank key is never confirmed — the one answer an unprovable publish may get",
-  deliveryVerdict("", k21Gone, new Set<string>()), "unconfirmed");
+  deliveryVerdict("", k21Gone, new Set<string>(), new Set<string>()), "unconfirmed");
+
+// tabichat#62 — the unmatched non-empty key refuses REGARDLESS of shape. Before this row "settled and
+// gone" and "never registered" were the same state at the seam and both read confirmed; shipped bytes
+// cannot reach it (every caller mints and registers before asking) and a future caller must not be able
+// to walk back in silently. One truth table, rows in declaration order.
+const k62Reg = new Set([K21_A]);
+check("#62: a REGISTERED key whose echo came back is still confirmed — the earned face did not move",
+  deliveryVerdict(K21_A, k21Gone, new Set<string>(), k62Reg), "confirmed");
+check("#62: an UNREGISTERED non-empty key refuses with the not-arriving answer — never confirmed off a registry that never held it",
+  deliveryVerdict("lane-fabricated-999999", k21Gone, new Set<string>(), new Set<string>()), "unconfirmed");
+check("#62 NEGATIVE: registration ELSEWHERE does not license it — the set holds another key and the answer still refuses",
+  deliveryVerdict("lane-fabricated-999999", k21Gone, new Set<string>(), k62Reg), "unconfirmed");
+check("#62: EMPTY stays refused exactly as the structural closure made it (#10), unchanged by the record beside it",
+  deliveryVerdict("", k21Gone, new Set<string>(), k62Reg), "unconfirmed");
+check("#62: STILL-WATCHED outranks the record — a registered key in pending is owed its wait, not an answer",
+  deliveryVerdict(K21_A, k21p1.pending, new Set<string>(), k62Reg), "watching");
+check("#62: a recorded MISS outranks the record — ageing/eviction still answers unconfirmed for a registered key",
+  deliveryVerdict(K21_A, k21Gone, new Set([K21_A]), k62Reg), "unconfirmed");
 
 // Finding 2: the cap used to drop the oldest watches and report only a COUNT. A counted-away entry is
 // absent from the list, and absence was the face that read `confirmed` — one commit, two opposite
@@ -1383,11 +1401,12 @@ check("finding 2: and it NAMES the entries it dropped, not merely how many, so t
   [k21Over.evicted.length, k21Over.evicted.map(ackWatchKey)], [1, [`lane3-0-ab12cd`]]);
 const k21LostEvicted = new Set(k21Over.evicted.map(ackWatchKey));
 check("finding 2: an evicted publish, recorded by the registrar, answers UNCONFIRMED — the truth the overflow notice already says",
-  deliveryVerdict(ackWatchKey(k21Over.evicted[0]), k21Over.pending, k21LostEvicted), "unconfirmed");
+  deliveryVerdict(ackWatchKey(k21Over.evicted[0]), k21Over.pending, k21LostEvicted, new Set([ackWatchKey(k21Over.evicted[0])])), "unconfirmed");
 check("finding 2 NEGATIVE: the publish that SURVIVED the eviction is still watched, not answered either way",
-  deliveryVerdict("lane3-new-ab12cd", k21Over.pending, k21LostEvicted), "watching");
+  deliveryVerdict("lane3-new-ab12cd", k21Over.pending, k21LostEvicted, new Set(["lane3-new-ab12cd"])), "watching");
 check("…and once its own echo arrives it is confirmed on its own id, with the eviction still on the record beside it",
-  deliveryVerdict("lane3-new-ab12cd", settleAck(k21Over.pending, "lane3-new-ab12cd").pending, k21LostEvicted),
+  deliveryVerdict("lane3-new-ab12cd", settleAck(k21Over.pending, "lane3-new-ab12cd").pending, k21LostEvicted,
+    new Set(["lane3-new-ab12cd"])),
   "confirmed");
 check("finding 2 NEGATIVE: a list under the cap reports an EMPTY evicted set — the report is not always nonzero",
   watchAck([{ topic: K21_FLAT, id: K21_A, kind: "room line", ts: T0 }], K21_FLAT, "room line", T0 + 1, K21_B, ACK_WATCH_MAX).evicted.length,
@@ -1432,7 +1451,7 @@ check("#21 the three unechoed faces each name their own cause, and the waiter de
   [i21index.includes('if (!ACK_WATCH_MS) return { state: "watch-off", waitedMs: 0, off: "knob" };'),
    i21index.includes('if (!client) return { state: "watch-off", waitedMs: 0, off: "no-client" };'),
    i21index.includes('if (!client.connected) return { state: "watch-off", waitedMs: 0, off: "reconnecting" };'),
-   i21index.includes("const v = deliveryVerdict(key, ackWatch, lostKeys);")],
+   i21index.includes("const v = deliveryVerdict(key, ackWatch, lostKeys, registeredKeys);")],
   [true, true, true, true]);
 check("#21 NEGATIVE: the topic-absence-means-delivered inference is GONE from the waiter (that inference was finding 1)",
   [i21index.includes("ackWatch.some((x) => x.topic === topic)"),

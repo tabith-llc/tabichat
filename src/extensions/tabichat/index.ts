@@ -709,6 +709,26 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
+  /**
+   * tabichat#62 — the REGISTRATION record beside the miss record. A settled entry leaves `ackWatch`
+   * leaving "settled" and "never registered" the same state, and the verdict function used to name
+   * both "confirmed". This set remembers what was actually handed to the watch, bounded by the same
+   * cap and evicted oldest-first exactly like `lostKeys`, so an unmatched non-empty key now refuses
+   * regardless of shape. Shipped callers cannot reach the difference today (watchSend registers before
+   * any question is asked); this is the primitive hardening that keeps a future caller from walking
+   * back into the false-confirmed family tabichat#10 killed.
+   */
+  const registeredKeys = new Set<string>();
+  const noteRegistered = (key: string): void => {
+    if (!key) return;
+    registeredKeys.add(key);
+    while (registeredKeys.size > ACK_WATCH_MAX) {
+      const oldest = registeredKeys.values().next().value;
+      if (oldest === undefined) break;
+      registeredKeys.delete(oldest);
+    }
+  };
+
   /** How often a waiting publish re-reads the watch list. A read of an in-memory array, not a poll of the wire. */
   const DELIVERY_POLL_MS = 40;
 
@@ -738,7 +758,7 @@ export default function (pi: ExtensionAPI) {
     if (!client.connected) return { state: "watch-off", waitedMs: 0, off: "reconnecting" };
     const key = ackWatchKey({ topic, id });
     for (;;) {
-      const v = deliveryVerdict(key, ackWatch, lostKeys);
+      const v = deliveryVerdict(key, ackWatch, lostKeys, registeredKeys);
       if (v !== "watching") return { state: v, waitedMs: Date.now() - t0 };
       if (Date.now() - t0 >= ACK_WATCH_MS) return { state: "unconfirmed", waitedMs: Date.now() - t0 };
       await new Promise((r) => setTimeout(r, DELIVERY_POLL_MS));
@@ -1694,6 +1714,9 @@ export default function (pi: ExtensionAPI) {
     lostKeys.delete(key);
     const w = watchAck(ackWatch, topic, kind, Date.now(), id);
     ackWatch = w.pending;
+    // #62: the key is on the registration record the moment the watch holds it — a re-post re-registers
+    // its own NEW key here, and the stale-verdict clear above keeps the two records from contradicting.
+    noteRegistered(key);
     // finding 2: the cap dropped OLDER publishes that were never echoed. They left `ackWatch` with no
     // record, and an absent watch was the face the waiting publish read as delivered — the opposite
     // of the sentence printed three lines below. Record each one, so both channels answer alike.
