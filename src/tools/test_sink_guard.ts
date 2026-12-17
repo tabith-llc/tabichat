@@ -49,6 +49,21 @@
  * watched target per spawn (HOME redirected, so growth there is the member's growth and no peer's traffic
  * can land in it), and the shared-box deltas are printed beside it with the newest line's nick field as
  * the tie-break: a nick that is not the member's own session is the box's traffic, not this member.
+ *
+ * THE NOT-RUN CHANNEL (tabichat#59). Measured on the test host at dev 316eaa10: a seat with no lane
+ * identity pair made one member answer `[2, 2, 2]` deterministically — rc 2 is that member's OWN
+ * documented NOT-RUN (its header: "exit 2 with a loud NOT-RUN … a result, not a pass"), printed with
+ * the loud `NOT RUN <reason>` line naming the unreachable precondition, and the walk read that vector
+ * as a hazard. Two states collapsed into one signal: `cannot-run-here` and `hazard`. This file now
+ * separates them WITHOUT weakening either: a run whose exit status is 2 AND whose output carries the
+ * member's own loud `NOT RUN` declaration is counted as a documented NOT-RUN — published loudly with
+ * its reason verbatim, present in the walk vector, counted in the footer, and named nowhere as success;
+ * it does not count toward the N-of-N hazard arm. An UNDECLARED exit 2, or any other non-zero without
+ * the declaration, still refuses exactly as before; only the documented state gets the channel. No
+ * threshold was invented, no filename whitelisted, and "no hazard found" is never read as permission:
+ * a member that errored for another reason keeps refusing. Stated limit: the declaration form is the
+ * member's own first `NOT RUN`-led output line — a member reporting its inability to run in some other
+ * shape falls to the hazard arm, which catches persistent break.
  */
 import { closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, appendFileSync, openSync, readSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -106,6 +121,9 @@ const assignOffsets = (src: string, name: string): number[] => {
 };
 
 const files: string[] = readdirSync(TOOLS).filter((f) => f.endsWith(".ts")).sort();
+
+/** Members whose EVERY planned run answered their own documented NOT-RUN (see the header §59). */
+const notRunMembers: string[] = [];
 
 // ─── 1 — the surface this gate reads must exist, or a zero means the predicate lost its target ───
 check("G1 the entry the census resolves against is present", existsSync(ENTRY), true);
@@ -234,13 +252,21 @@ for (const m of mounts) {
 
   const rcs: number[] = [];
   let sinkNamed = false;
+  // Per-run classification (#59): the rc PLUS whether this run answered the member's OWN documented
+  // NOT-RUN — exit status 2 together with the member's loud `NOT RUN <reason>` declaration. Only that
+  // pairing opens the channel; an undeclared exit 2 classifies as an ordinary hazard-class run.
+  const runs: { rc: number; notRun: boolean; reason: string }[] = [];
   for (let i = 0; i < RC_WALK_N; i++) {
     const env: Record<string, string> = { ...process.env } as Record<string, string>;
     for (const s of SINKS) delete env[s]; // the run must rely on the CELL's own assignment, not the shell's
     env.HOME = privHome; // the private watched target above
     const res = spawnSync(process.execPath, [`tools/${m.file}`], { cwd: SRC, env, encoding: "utf8" });
-    rcs.push(res.status ?? -1);
-    if (sinkNamedInFailures(`${res.stdout ?? ""}\n${res.stderr ?? ""}`)) {
+    const out = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+    const rc = res.status ?? -1;
+    rcs.push(rc);
+    const nrLine = out.split("\n").find((l) => /^NOT RUN\b/.test(l)) ?? "";
+    runs.push({ rc, notRun: rc === 2 && nrLine !== "", reason: nrLine.trim() });
+    if (sinkNamedInFailures(out)) {
       // A failing cell that NAMES a sink refuses on THAT run — the remaining walks would measure a
       // known hazard three times over. The probability filter lives only on the NON-sink channel.
       sinkNamed = true;
@@ -248,10 +274,19 @@ for (const m of mounts) {
     }
   }
   const nonClean = rcs.filter((r) => r !== 0).length;
-  const refuse = nonClean === RC_WALK_N || sinkNamed;
-  console.log(`G4 walk ${m.file}: rcs [${rcs.join(", ")}] of ${RC_WALK_N} planned — ${nonClean} non-clean, failing cells naming a sink: ${sinkNamed}`);
-  check(`G4 ${m.file} refuses only on ${RC_WALK_N}-of-${RC_WALK_N} non-clean OR a sink-named failing cell (per-run rcs printed above)`,
+  // #59: the hazard arm counts only runs that are non-clean WITHOUT the member's own loud declaration.
+  // A documented NOT-RUN neither refuses nor passes: it is published as its own state below.
+  const hazardRuns = runs.filter((r) => r.rc !== 0 && !r.notRun).length;
+  const allNotRun = runs.length === RC_WALK_N && runs.every((r) => r.notRun);
+  const refuse = hazardRuns === RC_WALK_N || sinkNamed;
+  console.log(`G4 walk ${m.file}: rcs [${rcs.join(", ")}] of ${RC_WALK_N} planned — ${nonClean} non-clean, failing cells naming a sink: ${sinkNamed}, documented NOT-RUN runs: ${runs.filter((r) => r.notRun).length}${allNotRun ? " — ALL PLANNED RUNS DOCUMENTED NOT-RUN (published below; NOT a pass)" : ""}`);
+  check(`G4 ${m.file} refuses only on ${RC_WALK_N}-of-${RC_WALK_N} hazard-class non-clean OR a sink-named failing cell (per-run rcs and NOT-RUN count printed above)`,
     refuse, false);
+  if (allNotRun) {
+    notRunMembers.push(m.file);
+    console.log(`G4 NOT-RUN ${m.file}: every planned run answered the member's OWN documented NOT-RUN — exit 2 with its loud declaration, reproduced verbatim below. This is NOT A PASS and NOT a hazard: the member produced NO RESULT on this box because its precondition is unreachable here. The rc vector above counts these runs; nothing in this line may be read as success.`);
+    for (const r of runs) console.log(`G4 NOT-RUN ${m.file}: the run said: ${r.reason}`);
+  }
 
   // The assertion: zero bytes landed on the PRIVATE target across the whole walk. Growth here is the
   // member's own growth — peers cannot reach a directory only this run made.
@@ -275,5 +310,5 @@ for (const m of mounts) {
   }
 }
 
-console.log(failed ? `REFUSED: ${failed} check(s) failed — each FAIL line above names the assertion that refused (G3 sink arm, G4 rc-walk verdict, or G4b private-target delta); a gate member wrote outside its own scratch or failed the walk outright` : `all checks pass`);
+console.log(failed ? `REFUSED: ${failed} check(s) failed — each FAIL line above names the assertion that refused (G3 sink arm, G4 rc-walk verdict, or G4b private-target delta); a gate member wrote outside its own scratch or failed the walk outright` : `all checks pass${notRunMembers.length ? ` — with ${notRunMembers.length} member(s) answering documented NOT-RUN (${notRunMembers.join(", ")}): those members produced NO RESULT on this box, see their G4 NOT-RUN banners; "all checks pass" describes the gate's own assertions only and is NOT a claim that those members ran` : ""}`);
 if (failed) process.exitCode = 1;
