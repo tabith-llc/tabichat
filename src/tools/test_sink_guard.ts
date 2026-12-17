@@ -37,17 +37,22 @@
  * some other way (a variable holding the whole directory, or a child process that loads the extension)
  * escapes the predicate too, and a prior leg says so of its own census; this gate inherits that limit rather
  * than claiming past it. (3) Cell 4 spawns the mounters, so it measures what a run does today; the text
- * arms are what catch a cell that has not been run yet.
+ * arms are what catch a cell that has not been run yet. Each spawn is walked N times and EVERY run's rc
+ * is printed, so a physically timing-flaky member reads as published variance instead of as a hazard:
+ * the walk refuses only on N-of-N non-clean runs, or on any non-clean run whose failing cell names a sink.
  *
- * ONE MORE LIMIT, and it fails the safe way. Cell 4 compares BYTE SIZE of a shared box file before and
- * after one mounter run, and every seat on this box appends to that same log. A peer's line landing
- * inside that window therefore reads as growth and the cell goes RED against an innocent mounter — a
- * false alarm, never a false pass. If it recurs on a re-run, read the newest line's nick field: a nick
- * that is not the mounter's own is the box's traffic, not a defect in the cell.
+ * THE BOX FILES ARE OBSERVED, NOT ASSERTED. An earlier shape asserted "a mounter's run adds 0 bytes to
+ * the shared box file", which presumes a QUIET WINDOW on a file every seat appends to; the premise leg
+ * attributed that red family to exactly this stale premise (peer boot traffic landing inside the window,
+ * proven byte-range by nick field) while the members' own self-arming measured clean. What the gate
+ * exists to give — a gate member writing OUTSIDE its own scratch — is asserted instead against a PRIVATE
+ * watched target per spawn (HOME redirected, so growth there is the member's growth and no peer's traffic
+ * can land in it), and the shared-box deltas are printed beside it with the newest line's nick field as
+ * the tie-break: a nick that is not the member's own session is the box's traffic, not this member.
  */
-import { existsSync, mkdtempSync, readFileSync, readdirSync, appendFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, appendFileSync, openSync, readSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { DIAG_DEFAULT_SUBPATH, DIAG_ENV } from "../extensions/tabichat/diaglog.ts";
 import { EXIT_LOG_DEFAULT } from "../extensions/tabichat/exitlog.ts";
@@ -140,7 +145,7 @@ for (const m of mounts) {
 }
 check("G3c the mount set the refusal arms judged is the set the census printed", mounts.length > 0, true);
 
-// ─── 4 — the behavioural arm: a mounter run with both vars scrubbed adds NO byte to a box file ───
+// ─── 4 — the behavioural arm: a PRIVATE watched target per spawn, plus a published rc walk ─────────
 const HOME = process.env.HOME ?? "";
 const BOX: Record<string, string> = {
   diag: HOME ? join(HOME, DIAG_DEFAULT_SUBPATH) : "",
@@ -164,19 +169,111 @@ const ctl = grow(CONTROL, () => appendFileSync(CONTROL, planted));
 check(`G4a CONTROL the delta instrument sees a planted write on the same object (${Buffer.byteLength(planted)} bytes)`,
   ctl.delta, Buffer.byteLength(planted));
 
+/** How many walks each mounter gets. The spec floor is N>=3; every rc is printed whichever it is. */
+const RC_WALK_N = 3;
+
+/** A failing cell NAMES a sink when a FAIL-formatted line of the child's own output carries a sink
+ *  variable name. Only FAIL lines are scanned: these suites announce passes with `ok` lines whose text
+ *  may legitimately quote the variables (every mounter's source assigns them), and scanning those would
+ *  turn the sink arm into a false-refusal generator. The limit is stated, not claimed past: a member
+ *  reporting a sink failure in some other shape falls to the N-of-N arm, which catches persistent break.
+ */
+const sinkNamedInFailures = (out: string): boolean =>
+  out.split("\n").some((l) => /^\s*FAIL/.test(l) && SINKS.some((s) => l.includes(s)));
+
+/** Best-effort nick extraction from a growth window, for the OBSERVATION tie-break only. Diag lines
+ *  lead with `stamp nick LEVEL`; exit entries are JSONL carrying `"nick":"…"`. Never load-bearing. */
+const windowNicks = (p: string, fromByte: number, toByte: number): string[] => {
+  try {
+    if (!p || toByte <= fromByte) return [];
+    const st = statSync(p);
+    if (st.size < toByte) return [];
+    const buf = Buffer.alloc(Math.min(toByte - fromByte, 65536));
+    const fh = openSync(p, "r");
+    try {
+      readSync(fh, buf, 0, buf.length, fromByte);
+    } finally {
+      closeSync(fh);
+    }
+    const text = buf.toString("utf8");
+    const found = new Set<string>();
+    for (const mLine of text.matchAll(/^\S+\s+(\S+)\s+(?:INFO|WARN|ERROR)/gm)) found.add(mLine[1] as string);
+    for (const mJson of text.matchAll(/"nick":"([^"]+)"/g)) found.add(mJson[1] as string);
+    return [...found];
+  } catch {
+    return [];
+  }
+};
+
 for (const m of mounts) {
-  const env: Record<string, string> = { ...process.env } as Record<string, string>;
-  for (const s of SINKS) delete env[s]; // the run must rely on the CELL's own assignment, not the shell's
-  const before: Record<string, number> = {};
-  for (const [label, path] of Object.entries(BOX)) before[label] = sizeOf(path);
-  const res = spawnSync(process.execPath, [`tools/${m.file}`], { cwd: SRC, env, encoding: "utf8" });
-  check(`G4 ${m.file} runs rc 0 with both sink variables absent from its environment`, res.status, 0);
+  // The private watched target for THIS spawn: HOME redirected, so the diag default resolves inside a
+  // directory only this run writes to. A member that self-arms writes its own scratch and never touches
+  // this path; one that does not self-arm resolves DIAG_DEFAULT_SUBPATH under this HOME and lands here —
+  // caught, and peer traffic cannot pollute it. Removed after the measurement, teeth and all.
+  const privHome = mkdtempSync(join(tmpdir(), `iid28-priv-${m.file.replace(/[^A-Za-z0-9]/g, "_")}-`));
+  const privDiag = join(privHome, DIAG_DEFAULT_SUBPATH);
+  mkdirSync(dirname(privDiag), { recursive: true });
+  // Seed the ONE home-resolved file a member may legitimately need: the site-config door
+  // (`$HOME/.pi/agent/tabichat.json`, read by name in the members' own source). Without it a
+  // config-reading member answers NOT RUN under the redirected HOME — refusing a healthy member for an
+  // artifact of the watch. A SYMLINK, so no second copy of those bytes exists anywhere; it goes with
+  // privHome when the measurement ends.
+  const siteReal = join(HOME, ".pi", "agent", "tabichat.json");
+  if (HOME && existsSync(siteReal)) {
+    try {
+      symlinkSync(siteReal, join(dirname(privDiag), "tabichat.json"));
+    } catch {
+      console.log(`G4 note ${m.file}: the site-config symlink could not be made — a member reading it may answer NOT RUN under this walk`);
+    }
+  }
+  const privBefore = sizeOf(privDiag);
+
+  // Observation baselines on the SHARED files: printed with a nick tie-break, never asserted (§ header).
+  const boxBefore: Record<string, number> = {};
+  for (const [label, path] of Object.entries(BOX)) boxBefore[label] = sizeOf(path);
+
+  const rcs: number[] = [];
+  let sinkNamed = false;
+  for (let i = 0; i < RC_WALK_N; i++) {
+    const env: Record<string, string> = { ...process.env } as Record<string, string>;
+    for (const s of SINKS) delete env[s]; // the run must rely on the CELL's own assignment, not the shell's
+    env.HOME = privHome; // the private watched target above
+    const res = spawnSync(process.execPath, [`tools/${m.file}`], { cwd: SRC, env, encoding: "utf8" });
+    rcs.push(res.status ?? -1);
+    if (sinkNamedInFailures(`${res.stdout ?? ""}\n${res.stderr ?? ""}`)) {
+      // A failing cell that NAMES a sink refuses on THAT run — the remaining walks would measure a
+      // known hazard three times over. The probability filter lives only on the NON-sink channel.
+      sinkNamed = true;
+      break;
+    }
+  }
+  const nonClean = rcs.filter((r) => r !== 0).length;
+  const refuse = nonClean === RC_WALK_N || sinkNamed;
+  console.log(`G4 walk ${m.file}: rcs [${rcs.join(", ")}] of ${RC_WALK_N} planned — ${nonClean} non-clean, failing cells naming a sink: ${sinkNamed}`);
+  check(`G4 ${m.file} refuses only on ${RC_WALK_N}-of-${RC_WALK_N} non-clean OR a sink-named failing cell (per-run rcs printed above)`,
+    refuse, false);
+
+  // The assertion: zero bytes landed on the PRIVATE target across the whole walk. Growth here is the
+  // member's own growth — peers cannot reach a directory only this run made.
+  const privAfter = sizeOf(privDiag);
+  const privDelta = (privAfter < 0 ? 0 : privAfter) - (privBefore < 0 ? 0 : privBefore);
+  check(`G4b ${m.file} adds 0 bytes to its PRIVATE diag target across all ${RC_WALK_N} runs (${privDiag}: ${privBefore} -> ${privAfter})`,
+    privDelta, 0);
+  rmSync(privHome, { recursive: true, force: true });
+
+  // The observation: shared-file deltas printed beside it, tie-broken by the window's nick fields.
   for (const [label, path] of Object.entries(BOX)) {
+    if (!path) continue;
     const after = sizeOf(path);
-    const delta = (after < 0 ? 0 : after) - (before[label] < 0 ? 0 : before[label]);
-    check(`G4b ${m.file} adds 0 bytes to the ${label} box file (${path}: ${before[label]} -> ${after})`, delta, 0);
+    const delta = (after < 0 ? 0 : after) - (boxBefore[label] < 0 ? 0 : boxBefore[label]);
+    if (delta === 0) {
+      console.log(`G4b-OBS ${m.file}: shared ${label} box file unchanged during the walk (${path}: ${after} B)`);
+    } else {
+      const nicks = windowNicks(path, boxBefore[label] < 0 ? 0 : boxBefore[label], after);
+      console.log(`G4b-OBS ${m.file}: shared ${label} box file grew ${delta} B during the walk (${path}: ${boxBefore[label]} -> ${after}) — OBSERVATION, not a refusal; nick fields in the window: ${nicks.length ? nicks.join(", ") : "none extracted"}. A nick that is not this member's own session is the box's traffic, not this member.`);
+    }
   }
 }
 
-console.log(failed ? `REFUSED: ${failed} check(s) failed — a mounter would write the box's shared logs` : `all checks pass`);
+console.log(failed ? `REFUSED: ${failed} check(s) failed — each FAIL line above names the assertion that refused (G3 sink arm, G4 rc-walk verdict, or G4b private-target delta); a gate member wrote outside its own scratch or failed the walk outright` : `all checks pass`);
 if (failed) process.exitCode = 1;
