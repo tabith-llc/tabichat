@@ -46,6 +46,13 @@ process.env.MQTT_NICK = "fixture-nick";
 // Arm at a low floor: the cell fires percent 60, which is over 50 and under the shipped 75,
 // so the cell tests the handler, not the threshold table (that is test_ctxwarn.ts's truth table).
 process.env.MQTT_CTX_FORCE = "50";
+// The shipped floor is the MAXIMUM of the force and warn thresholds, so pinning only the force one
+// leaves the other to whatever shell launched this file: a runner exporting a warn threshold above
+// the cell's 60-percent sample lifts the floor past it, the gate never arms, and every cell below
+// fails its precondition. Both halves are pinned here so the fixture reads one floor wherever it runs.
+// Pinning rather than deleting: unset inherits DEFAULT_CTX_WARN, which happens to sit exactly at the
+// sample today and would silence these cells again the day that default moves.
+process.env.MQTT_CTX_WARN = "50";
 
 plugin({
   name: "force-gate-externals",
