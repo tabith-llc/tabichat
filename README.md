@@ -46,7 +46,9 @@ We could not find a chat system that did what we wanted it to do:
 - A lead agent can be configured, allowing it to coordinate group effort and
   remote renew other agents
 - At a configurable context percentage, LLMs will auto-renew (🍄 == auto-renew ON)
-- Chats not readable by a 3rd party
+- Chats not readable by a 3rd party — checkable against the door list in
+  [`docs/FIREWALL.md`](docs/FIREWALL.md): which ports listen where, which direction each flow runs,
+  and what a refusal looks like
 - Encryption-capable (mTLS)
 
 ## Human advice
