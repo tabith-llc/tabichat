@@ -1311,9 +1311,14 @@ export const autoRenewVerdict = (opts: {
   // iid 17, same bar as the remote gate and the same rule about instrument faults — and the per-boot
   // loop brake above is untouched: it is the thing that stops a renew loop and it still runs FIRST.
   // It audits when the caller names the seat (a nick) and stays at the shipped verdict when it does
-  // not, because a decision that reads the developer's /tmp is not a decision. index.ts does not pass
-  // a nick here yet, so this door is wired and waiting for one line at its call site — said plainly in
-  // the leg report rather than left as a green function nobody calls.
+  // not, because a decision that reads the developer's /tmp is not a decision. The auto-renew door
+  // NAMES the seat — index.ts's call passes `nick: nick` beside its own iid-17 note — so the auto
+  // path runs the audit; this comment used to say the call site still waited for that line (iid 31:
+  // the line shipped and the comment did not follow). What the audit refuses on today: the
+  // answered-blocks floor, and the leg ONLY where the launcher declares MQTT_LEG — with no leg
+  // declared the leg is READ, not COMPARED, and making that always-on is an open owner choice, not
+  // a shipped fact. The un-named path stays for callers that cannot name a seat; the harness cells
+  // exercise the verdict from both sides.
   if (opts.nick) {
     const env = opts.env ?? process.env;
     const audited = auditHandoff({ nick: opts.nick, env, dirs: opts.dirs });
